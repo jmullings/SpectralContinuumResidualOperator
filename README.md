@@ -11,6 +11,8 @@
   <a href="scro_harness.py"><img src="https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.14-blue?style=flat-square" alt="Python Version"></a>
   <a href="#licence-and-evaluation-window"><img src="https://img.shields.io/badge/License%20Status-Active%20(Expires%202027--06--01)-brightgreen?style=flat-square" alt="License Gate"></a>
   <a href="#cryptographic-provenance--audit"><img src="https://img.shields.io/badge/Cert%20SHA--256-recomputed%20per%20run-black?style=flat-square" alt="Certificate SHA-256"></a>
+  <a href="https://doi.org/10.5281/zenodo.24945497"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24945497-blue?style=flat-square" alt="DOI 10.5281/zenodo.24945497"></a>
+  <a href="https://www.linkedin.com/pulse/spectral-continuum-residual-operator-jason-mullings-d0lbf"><img src="https://img.shields.io/badge/Article-LinkedIn-0A66C2?style=flat-square&logo=linkedin" alt="LinkedIn Article"></a>
 </p>
 
 **A native-compiled residual-evaluation harness for numerical relativity, relativistic hydrodynamics, and boundary-localized plasma electrodynamics.**
@@ -18,10 +20,6 @@
 > **Scope notice.** This is a functionality-verified evaluation harness. Every test it runs is named in
 > the self-test certificate — see [Validated Behaviour](#validated-behaviour).
 
-<p align="center">
-  <a href="https://doi.org/10.5281/zenodo.24945497"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24945497-blue?style=flat-square" alt="DOI 10.5281/zenodo.24945497"></a>
-  <a href="https://www.linkedin.com/pulse/spectral-continuum-residual-operator-jason-mullings-d0lbf"><img src="https://img.shields.io/badge/Article-LinkedIn-0A66C2?style=flat-square&logo=linkedin" alt="LinkedIn Article"></a>
-</p>
 
 **Publication:** [Spectral Continuum Residual Operator: Dual-Record Verification Architecture for Numerical Relativity](https://doi.org/10.5281/zenodo.24945497) — Working paper, v1.0.1 (Zenodo, 2026-12-07), DOI `10.5281/zenodo.24945497`.
 **Overview article:** [Spectral Continuum Residual Operator (LinkedIn)](https://www.linkedin.com/pulse/spectral-continuum-residual-operator-jason-mullings-d0lbf).
