@@ -1,0 +1,7 @@
+# Spectral Continuum Residual Operator -- runtime + test dependencies
+# Install:  python -m pip install -r requirements.txt
+# The compiled image (libscro.dylib / libscro.so / scro.dll) is shipped; no Rust toolchain needed.
+
+numpy>=1.24
+pytest>=7.0
+mypy>=1.10

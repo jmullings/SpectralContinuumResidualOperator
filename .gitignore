@@ -1,0 +1,52 @@
+# --- Python bytecode / caches ---------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+
+# --- Build / packaging -----------------------------------------------------
+build/
+dist/
+*.egg-info/
+.eggs/
+pip-wheel-metadata/
+
+# --- Test & type-check caches ---------------------------------------------
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+junit*.xml
+
+# --- Virtual environments --------------------------------------------------
+.venv/
+venv/
+env/
+ENV/
+
+# --- Generated validation output ------------------------------------------
+# Emitted by `python scro_harness.py --self-test [--out ...]`.
+cert.json
+cli_cert.json
+
+# --- Logs / scratch --------------------------------------------------------
+*.log
+*.tmp
+
+# --- Editors ---------------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# --- OS --------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+
+# --- NOTE: libscro.dylib is the shipped engine binary and IS tracked -------
+# --- NOTE: SCRO_HEADER.png, README.md, LICENSE and requirements.txt are tracked
