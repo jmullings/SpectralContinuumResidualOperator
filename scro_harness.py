@@ -31,9 +31,10 @@ Command line:
     python scro_harness.py                             # demo + direct self-check banner
     python scro_harness.py --self-test                 # run every validation suite -> cert.json
 
-``--self-test`` executes the five shipped suites --
+``--self-test`` executes the seven shipped suites --
 ``scro_validation/test_historical_validation.py``, ``test_present_validation.py``,
-``test_independent_validation.py``, ``test_dahlberg_plasma_validation.py`` and the harness unit
+``test_independent_validation.py``, ``test_dahlberg_plasma_validation.py``,
+``test_literature_crossvalidation.py``, ``test_symbolic_equations.py`` and the harness unit
 tests in ``tests/`` -- and emits a certificate
 whose ``certificate_sha256`` covers the ABI, the licence window, the SHA-256 of the binary, of this
 harness and of every suite source, plus the per-suite pass counts.  It exits non-zero if any suite
@@ -798,7 +799,8 @@ _EXTRA_SUITE_DIR = os.path.join(_HERE, "tests")
 _CERT_SCHEMA = "scro-validation-cert/2"
 _UNIT_SUITE = "harness_unit_tests"
 _SUITE_ORDER = ("historical_validation", "present_validation", "independent_validation",
-                "dahlberg_plasma_validation", _UNIT_SUITE)
+                "dahlberg_plasma_validation", "literature_crossvalidation",
+                "symbolic_equations", _UNIT_SUITE)
 # Set in every child pytest process so a certificate built inside one suite cannot recurse into
 # building another certificate (``tests/test_harness_selftest.py`` lives in the unit suite).
 _SELFTEST_ENV = "SCRO_SELFTEST_CHILD"

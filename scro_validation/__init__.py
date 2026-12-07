@@ -15,6 +15,14 @@ The four suites divide as:
 ``dahlberg_plasma_validation``
                             external-reference benchmark: a protocol published
                             independently of this repository (Dahlberg, 2026)
+``literature_crossvalidation``
+                            bidirectional ported literature benchmarks (Babiuc,
+                            Teukolsky, Bona, TOV, Dahlberg, Pretorius): each case
+                            asserts both that the engine reproduces the published
+                            result and that it rejects a deliberately wrong one
+``symbolic_equations``      exact SymPy algebra of the equations typeset in
+                            ``docs/main.tex`` (stencils, safe RMS, ADM
+                            kinematic/extrinsic blocks and their cross-Jacobian)
 """
 from __future__ import annotations
 

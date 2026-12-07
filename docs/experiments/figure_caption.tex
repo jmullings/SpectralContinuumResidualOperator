@@ -1,0 +1,43 @@
+% LaTeX-ready captions for docs/experiments/einstein_waveform_experiment.py
+% Requires \usepackage{graphicx} in the preamble.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_einstein_waveform_constraint.png}
+\caption{%
+\textbf{A supplied linearised waveform and the ADM Hamiltonian constraint
+residual.} Left: the linearised perturbation
+$h_+(t,r)=A\cos(2\pi f t)\exp[-((r-r_0)/w)^2]$ with $A=10^{-3}$, $f=1.5$,
+$r_0=0.5$, $w=0.18$ on a $121\times129$ lattice, supplied as an input field.
+Centre: $\log_{10}(|\mathcal{H}|+\epsilon)$ for the baseline configuration
+($K_{ij}=0$, $\rho=0$), where
+$\mathcal{H}=R_3+K^2-K_{ij}K^{ij}-16\pi\rho$ is evaluated by \texttt{OP\_03}.
+Right: $h_+$ and $\mathcal{H}$ normalised independently at three radii;
+the correspondence in \emph{shape} arises because
+$\mathcal{H}\propto\partial_r^2 h_+$ for this packet and is \emph{not}
+evidence that the residual is physically caused by the waveform.
+The gravitational-wave perturbation is supplied as a linearised field for
+visualisation. The SCRO quantity is the ADM Hamiltonian constraint residual
+evaluated through \texttt{OP\_03}. This experiment does not calculate the Weyl
+tensor, extract $\Psi_4$, implement a spin-weighted tetrad formalism, or
+demonstrate Teukolsky spin-2 verification.}
+\label{fig:einstein-waveform}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.95\textwidth]{figures/fig_einstein_defect_response.png}
+\caption{%
+\textbf{Controlled response to an injected defect.} The baseline of
+Figure~\ref{fig:einstein-waveform} is compared against the same input arrays
+with a documented defect: $K_{ij}K^{ij}$ inflated by $25\%$ while $K^2$ is
+left untouched, and $\rho$ offset by $0.05$. Left: time-averaged
+$|\mathcal{H}|$ against $r$ on a logarithmic axis. Right: interior
+($r\in[4,124]$) and global maxima of $|\mathcal{H}|$ in units of
+$\mathrm{L}^{-2}$. The global maximum rises from
+$1.2346\times10^{-1}$ to $2.6367\times10^{-1}$, a factor of $21.4$; the interior
+and global norms coincide because the $16\pi\rho$ term is spatially uniform, so
+the defect is detected everywhere rather than only at a boundary. This is a
+response check on a single operator, not a fault-injection study of a solver.}
+\label{fig:einstein-defect}
+\end{figure}

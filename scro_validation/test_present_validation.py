@@ -280,3 +280,52 @@ def test_all_schemes_agree_on_a_flat_vacuum(factory: str) -> None:
     shape = (4, 4, 4)
     rec = SCRO.evaluate_hamiltonian_from_fields(eng, flat_metric(shape), np.zeros((3, 3) + shape))
     assert rec.max_abs_residual < 1e-9
+
+
+# ==============================================================================================
+# 8. Latent-metric axiom scope (main.tex \S3): D_B is a pseudometric overall,
+#    but a genuine metric on the linear operators OP_01--OP_08.
+# ==============================================================================================
+
+
+def _einstein_token(engine, amplitude: float) -> str:
+    """Latent token for OP_01 on a pure-amp field, used to probe latent separation."""
+    ricci = np.zeros((3, 3, 8, 8, 8))
+    ricci[0, 0] = amplitude
+    return engine.swi_op_01_einstein_field(ricci, np.zeros((3, 3, 8, 8, 8))).latent_operator_token
+
+
+def test_latent_distance_is_symmetric_and_self_identical(engine: SCRO.AbstractSCRO) -> None:
+    a, b = _einstein_token(engine, 1.0), _einstein_token(engine, 2.0)
+    ab = engine.compare_latent_states(a, b)
+    ba = engine.compare_latent_states(b, a)
+    assert ab["bures_distance"] == pytest.approx(ba["bures_distance"])
+    assert ab["uhlmann_fidelity"] == pytest.approx(ba["uhlmann_fidelity"])
+    assert engine.compare_latent_states(a, a)["bures_distance"] == pytest.approx(0.0)
+    assert engine.compare_latent_states(a, a)["uhlmann_fidelity"] == pytest.approx(1.0)
+
+
+def test_latent_distance_separates_distinct_linear_residuals(engine: SCRO.AbstractSCRO) -> None:
+    """Separation holds on OP_01: distinct residuals give a strictly positive distance."""
+    zero = engine.swi_op_01_einstein_field(
+        np.zeros((3, 3, 8, 8, 8)), np.zeros((3, 3, 8, 8, 8))
+    ).latent_operator_token
+    nonzero = _einstein_token(engine, 1.0)
+    assert engine.compare_latent_states(zero, nonzero)["bures_distance"] > 0.0
+
+
+def test_latent_geometry_is_scale_invariant_on_linear_operators(engine: SCRO.AbstractSCRO) -> None:
+    """OP_01 scales physical norms by lambda while leaving latent geometry untouched."""
+    a, scaled = _einstein_token(engine, 1.0), _einstein_token(engine, 100.0)
+    assert engine.compare_latent_states(a, scaled)["bures_distance"] == pytest.approx(0.0)
+
+
+def test_scalar_operator_collapses_latent_space(engine: SCRO.AbstractSCRO) -> None:
+    """ICRO-4: OP_09's one-dimensional latent state makes D_B identically zero between scalars."""
+    def token(value: float) -> str:
+        shape = (8, 8, 8)
+        return engine.swi_op_09_matter_euler_lagrange(
+            np.full(shape, value), np.zeros(shape)
+        ).latent_operator_token
+
+    assert engine.compare_latent_states(token(0.0), token(5.0))["bures_distance"] == pytest.approx(0.0)

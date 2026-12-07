@@ -63,6 +63,8 @@ def test_every_shipped_suite_is_discovered(harness):
         "present_validation",
         "independent_validation",
         "dahlberg_plasma_validation",
+        "literature_crossvalidation",
+        "symbolic_equations",
         "harness_unit_tests",
     }
     assert all(suites.values())
@@ -71,7 +73,8 @@ def test_every_shipped_suite_is_discovered(harness):
 def test_discovery_maps_each_validation_suite_onto_one_module(harness):
     suites = harness.discover_validation_suites()
     for label in ("historical_validation", "present_validation", "independent_validation",
-                  "dahlberg_plasma_validation"):
+                  "dahlberg_plasma_validation", "literature_crossvalidation",
+                  "symbolic_equations"):
         assert suites[label] == [f"scro_validation.test_{label}"]
 
 
@@ -214,6 +217,8 @@ def test_certificate_reports_every_passing_suite_in_order(certificate):
         "present_validation",
         "independent_validation",
         "dahlberg_plasma_validation",
+        "literature_crossvalidation",
+        "symbolic_equations",
         "harness_unit_tests",
     ]
     for suite in suites:

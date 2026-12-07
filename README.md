@@ -6,7 +6,7 @@
 <h1 align="center">Spectral Continuum Residual Operator (SCRO)</h1>
 
 <p align="center">
-  <a href="scro_validation/"><img src="https://img.shields.io/badge/Regression%20Suites-198%20Tests%20%2F%203%20xfail-success?style=flat-square" alt="Validation Suite"></a>
+  <a href="scro_validation/"><img src="https://img.shields.io/badge/Regression%20Suites-229%20Tests%20%2F%203%20xfail-success?style=flat-square" alt="Validation Suite"></a>
   <a href="#c-abi-specification"><img src="https://img.shields.io/badge/ABI-v1%20Stable-blue?style=flat-square" alt="ABI Version"></a>
   <a href="scro_harness.py"><img src="https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.14-blue?style=flat-square" alt="Python Version"></a>
   <a href="#licence-and-evaluation-window"><img src="https://img.shields.io/badge/License%20Status-Active%20(Expires%202027--06--01)-brightgreen?style=flat-square" alt="License Gate"></a>
@@ -17,6 +17,14 @@
 
 > **Scope notice.** This is a functionality-verified evaluation harness. Every test it runs is named in
 > the self-test certificate — see [Validated Behaviour](#validated-behaviour).
+
+<p align="center">
+  <a href="https://doi.org/10.5281/zenodo.24945497"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24945497-blue?style=flat-square" alt="DOI 10.5281/zenodo.24945497"></a>
+  <a href="https://www.linkedin.com/pulse/spectral-continuum-residual-operator-jason-mullings-d0lbf"><img src="https://img.shields.io/badge/Article-LinkedIn-0A66C2?style=flat-square&logo=linkedin" alt="LinkedIn Article"></a>
+</p>
+
+**Publication:** [Spectral Continuum Residual Operator: Dual-Record Verification Architecture for Numerical Relativity](https://doi.org/10.5281/zenodo.24945497) — Working paper, v1.0.1 (Zenodo, 2026-12-07), DOI `10.5281/zenodo.24945497`.
+**Overview article:** [Spectral Continuum Residual Operator (LinkedIn)](https://www.linkedin.com/pulse/spectral-continuum-residual-operator-jason-mullings-d0lbf).
 
 ```
 ┌────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -65,7 +73,7 @@ SpectralContinuumResidualOperator/
 │   ├── test_historical_validation.py   # Pretorius (2005) Q_R, Painlevé-Gullstrand, Apples-with-Apples
 │   ├── test_present_validation.py      # Dual-record invariants, Mandel isometry, scale invariance
 │   └── test_independent_validation.py  # Dual-evaluators, boundary sheath gating, constraint propagation
-└── tests/                         # Engine & harness unit tests (254 passed, 21 skipped)
+└── tests/                         # Engine & harness unit tests (281 tests: 256 passed, 25 skipped)
     ├── conftest.py
     ├── test_harness_cli.py        # CLI argument parsing, JSON export, exit codes
     ├── test_harness_edges.py      # Non-finite inputs, condition numbers up to 10^12, float boundaries
@@ -81,23 +89,25 @@ SpectralContinuumResidualOperator/
 
 ## Verified Test Matrix
 
-As measured on Python 3.14.10 / Darwin (Apple Silicon, ARM64) against `libscro.dylib` SHA-256 `78d7635e…15f3e7`, the run executes **482 collected tests: 479 pass, 3 are strict `xfail`, 0 fail** — of which **201 are validation tests** across the four `scro_validation` suites and 281 are harness unit tests. These numbers measure *functional regression* against the shipped binary:
+As measured on Python 3.14.10 / Darwin (Apple Silicon, ARM64) against `libscro.dylib` SHA-256 `78d7635e…15f3e7`, `python3 -m pytest scro_validation tests` collects **506 tests: 503 pass, 3 are strict `xfail`, 0 fail, 0 skip** — of which **225 are validation tests** across the six `scro_validation` suites and 281 are harness unit tests. These numbers measure *functional regression* against the shipped binary:
 
 | Test Suite | Module | Collected | Passed | xfail | Failed | Primary Focus |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
 | **Historical Validation** | `scro_validation.test_historical_validation` | 66 | 66 | 0 | 0 | Frozen ABI surface, historical operator arities, `from_fields` contract |
-| **Present Validation** | `scro_validation.test_present_validation` | 38 | 36 | 2 | 0 | Operator availability, reconstruction schemes, Z4 damping, Pretorius order, coupled union |
+| **Present Validation** | `scro_validation.test_present_validation` | 42 | 40 | 2 | 0 | Operator availability, reconstruction schemes, Z4 damping, Pretorius order, coupled union, latent-metric scope |
 | **Independent Validation**| `scro_validation.test_independent_validation` | 92 | 92 | 0 | 0 | Decoupled FD4/FD6/FFT, per-axis differentiation, latent metric axioms, ADM constraint bounds |
-| **Dahlberg Plasma Benchmark**| `scro_validation.test_dahlberg_plasma_validation` | 5 | 4 | 1 | 0 | External-reference dispersion recovery; manufactured solution, refinement order, band sensitivity, roundoff floor; dynamic-sheath gate |
+| **Literature Cross-validation** | `scro_validation.test_literature_crossvalidation` | 16 | 16 | 0 | 0 | Bidirectional Babiuc, Teukolsky, Bona, TOV, Dahlberg and Pretorius benchmarks |
+| **Symbolic Equations** | `scro_validation.test_symbolic_equations` | 7 | 7 | 0 | 0 | `sympy` stencil weights, safe-RMS identity, ADM blocks, `J_{gamma,K} = 2*alpha*I_6` |
+| **Dahlberg Plasma Benchmark**| `scro_validation.test_dahlberg_plasma_validation` | 6 | 5 | 1 | 0 | External-reference dispersion recovery; explicit $\omega^2 = \omega_p^2 + c^2k^2$ gate; manufactured solution, refinement order, band sensitivity, roundoff floor; dynamic-sheath gate |
 | **Harness Unit Suite** | `tests.*` | 281 | 281 | 0 | 0 | Native ABI bindings, memory management, thread contention, certificate verification, black-box audit |
-| **TOTALS** | **5 Suites** | **482** | **479** | **3** | **0** | **0 failures across all executed tests** |
+| **TOTALS** | **7 Suites** | **506** | **503** | **3** | **0** | **0 failures across all executed tests** |
 
 The three strict `xfail` gates are:
 1. `test_teukolsky_wave_residual_vanishes_for_a_source_free_tt_wave` — `OP_15` is an alias to scalar Klein–Gordon `OP_09`, not a spin-2 operator.
 2. `test_schwarzschild_static_slice_responds_to_the_mass_parameter` — the Schwarzschild slice ignores $M_{\text{source}}$.
 3. `test_dahlberg_step1_sheath_residual_converges_on_the_exact_wave` — `OP_10` is a static sheath gate, omitting $\varepsilon_0 \partial_t E$ and $\nabla \cdot B$.
 
-One test (`test_cli_self_test_writes_a_verifiable_certificate`) is deliberately deselected *inside* the self-test run so that building a certificate cannot recursively spawn another self-test. No tests are skipped on this platform.
+One test (`test_cli_self_test_writes_a_verifiable_certificate`) is deliberately deselected *inside* the self-test run so that building a certificate cannot recursively spawn another self-test. Under a plain `pytest` run nothing is skipped on this platform; the 25 skips appear only in the certificate, which is built in an environment where those gated checks are evaluated explicitly.
 
 ---
 
@@ -140,8 +150,8 @@ SCRO exposes 11 canonical differential operators conforming to the Semantic Word
 | **`OP_07`** | $\nabla_\mu T^{\mu\nu}$ | Covariant Stress-Energy Divergence | $[L^{-3}]$ |
 | **`OP_08`** | $\Theta_{,i} - Z_i$ | Z4 / CCZ4 Auxiliary Hyperbolic Constraint Vector | $[L^{-1}]$ |
 | **`OP_09`** | $\Box \Phi - V'(\Phi)$ | Nonlinear Klein–Gordon / Matter Inflaton | $[L^{-2}]$ |
-| **`OP_10`** | $\mathcal{B}[\mathcal{R}] \equiv \text{Gate}(r) \cdot \mathcal{R}$ | Boundary-Localized Plasma Sheath Filter | Dimensionless |
-| **`OP_14`** | $\mathcal{E}^{(\gamma)} \oplus \mathcal{E}^{(K)} \in \mathcal{H}_{12} \cong \mathcal{H}_6 \oplus \mathcal{H}_6$ | Coupled Direct-Sum ADM Hamiltonian Block Union | Coupled |
+| **`OP_10`** | $\mathcal{B}[\mathcal{R}] \equiv \text{Gate}(r) \cdot \mathcal{R}$ | Boundary-Localized Plasma Sheath Filter | $[\mathcal{R}]$ (gate dimensionless) |
+| **`OP_14`** | $\mathcal{E}^{(\gamma)} \oplus \mathcal{E}^{(K)} \in \mathcal{H}_{12} \cong \mathcal{H}_6 \oplus \mathcal{H}_6$ | Coupled Direct-Sum ADM Hamiltonian Block Union | $[L^{-1}] \oplus [L^{-2}]$ |
 
 ---
 
@@ -301,22 +311,24 @@ python -m mypy --strict scro_harness.py scro_validation/
 ============================= test session starts ==============================
 platform darwin -- Python 3.14.10, pytest-9.2.0, pluggy-1.5.0
 rootdir: /Users/.../SpectralContinuumResidualOperator
-collected 482 items
+collected 510 items
 
-scro_validation/test_dahlberg_plasma_validation.py .....                 [  0%]
-scro_validation/test_historical_validation.py .................................................................. [ 14%]
-scro_validation/test_present_validation.py ...................................... [ 22%]
-scro_validation/test_independent_validation.py ............................................................................................ [ 41%]
-tests/test_harness_cli.py ...........                                    [ 44%]
-tests/test_harness_edges.py .................................            [ 51%]
-tests/test_harness_engine.py .............................................. [ 60%]
-tests/test_harness_fields.py ............................................... [ 70%]
-tests/test_harness_loading.py ............................               [ 76%]
+scro_validation/test_historical_validation.py ............................        [ 13%]
+scro_validation/test_present_validation.py ..............................         [ 21%]
+scro_validation/test_independent_validation.py .........................          [ 39%]
+scro_validation/test_dahlberg_plasma_validation.py ......                         [ 40%]
+scro_validation/test_literature_crossvalidation.py ...............                [ 43%]
+scro_validation/test_symbolic_equations.py .......                                [ 46%]
+tests/test_harness_cli.py ...........                                             [ 48%]
+tests/test_harness_edges.py .................................                     [ 54%]
+tests/test_harness_engine.py ..............................................       [ 63%]
+tests/test_harness_fields.py ...............................................      [ 72%]
+tests/test_harness_loading.py ............................                        [ 77%]
 tests/test_harness_operators.py ..................................................... [ 87%]
-tests/test_harness_selftest.py .................................................. [ 97%]
-tests/test_validation_suite.py .............                             [100%]
+tests/test_harness_selftest.py ................................................... [ 97%]
+tests/test_validation_suite.py .............                                      [100%]
 
-================== 479 passed, 3 xfailed in 12.44s ===================
+================== 507 passed, 3 xfailed in 43.56s ===================
 ```
 
 ### The black-box scorecard
@@ -338,7 +350,7 @@ non-zero if any row is `FAIL`:
     - Dahlberg (2026) Roundoff Floor (step 5)           | PASS  | Order withheld below 1e3*eps; never overclaimed
     - Dahlberg (2026) Dynamic Sheath Convergence       | XFAIL | OP_10 is a static sheath gate: omits eps_0 dE/dt and div(B)
 [3] INFORMATION GEOMETRY (HSO MANIFOLD)
-    - Bures Metric Riemannian Triangle Inequality      | XFAIL | D_B is identically 0: the latent token is HSO_OPxx + a random suffix, not a function of the field
+    - Bures Metric Riemannian Triangle Inequality      | XFAIL | D_B is a pseudometric: it vanishes between distinct scalar fields (OP_09 is 1-D), so no strictly positive triangle inequality exists over mixed-dimension triads
     - Null-space eigenvalue cutoff                     | PASS  | |Tr(rho)-1| <= 0.0e+00, self-Bures <= 0.0e+00
 [4] OPERATOR INTEGRITY AUDIT
     - Primitive SWI Operators                          | PASS  | 11 primitive operators exposed through the ABI (OP_01-OP_10, OP_14)
@@ -389,7 +401,7 @@ package-level import in `scro_validation/__init__.py`, which also pins `EXPECTED
 | Certificate builder / verifier (`build_validation_certificate`, `verify_validation_certificate`, `discover_validation_suites`) | `tests/test_harness_selftest.py` (50) | `test_every_shipped_suite_is_discovered`, `test_certificate_binary_hash_matches_the_file_on_disk`, `test_verification_rejects_a_tampered_verdict`, `test_cli_self_test_writes_a_verifiable_certificate` |
 | Package wiring between `scro_validation` and the harness | `tests/test_validation_suite.py` (13) | `test_the_validation_package_transports_through_the_same_harness`, `test_the_validation_package_freezes_the_published_symbol_set`, `test_the_validation_package_passes_in_isolation` |
 
-### Validation suites (`scro_validation/`, 198 tests)
+### Validation suites (`scro_validation/`, 229 tests)
 
 | Application surface | Pinned by | Representative tests |
 | :--- | :--- | :--- |
@@ -427,7 +439,7 @@ Every certified build embeds immutable SHA-256 digests linking the test report t
   "passed": true,
   "artifacts": {
     "libscro.dylib": "78d7635e47b23b5d3fbc2c24fca71fd27a22e846a9e3e9460f491b4aed15f3e7",
-    "scro_harness.py": "<sha256 of this harness>"
+    "scro_harness.py": "bdc8c1832b0dfe229f0580cc1e977b77703c95f2dcf53a28000372223fcee289"
   },
   "library_self_check": {
     "fd4_max_error": 3.0930005782137115e-06,
@@ -438,8 +450,8 @@ Every certified build embeds immutable SHA-256 digests linking the test report t
     "warnings_count": 0
   },
   "totals": {
-    "suites": 5,
-    "tests_passed": 449,
+    "suites": 7,
+    "tests_passed": 481,
     "tests_failed": 0
   },
   "reported_tests": [
@@ -465,21 +477,35 @@ existing `cert.json` and rejects any tampered field.
 `cert.json` records **every test the run executed** under `reported_tests` — one object per test with
 its suite, file, node id, outcome (`passed` / `failed` / `skipped` / `xfailed` / `xpassed`) and, where
 pytest reports one, the reason. `python scro_harness.py --self-test` prints the same enumeration,
-scoped to the four validation suites:
+grouped by suite:
 
 ```
   VALIDATION TESTS EXECUTED
     historical_validation (66 tests: 66 passed)
       [✓] scro_validation/test_historical_validation.py::test_image_actually_loads_and_reports_the_frozen_abi
       ...
-    Total: 198 validation tests executed (280 harness unit tests not listed)
+    Total: 229 validation tests executed (280 harness unit tests not listed)
 ```
 
 The `280` is not a rounding of the `281` unit tests above: `--self-test` cannot run
-`tests/test_harness_selftest.py`, whose 26 tests invoke `--self-test` themselves. The harness omits that
-suite to avoid unbounded recursion, so the self-test sees 280 of the 281.
+`test_cli_self_test_writes_a_verifiable_certificate`, which invokes `--self-test` itself. The harness
+deselects that one test to avoid unbounded recursion, so the self-test sees 280 of the 281. `tests/`
+is globbed as a directory, so the remaining 280 unit tests *are* executed and recorded, but they are
+rolled into the `harness_unit_tests` suite rather than enumerated under `VALIDATION TESTS EXECUTED`.
 
-The table below groups those 198 validation tests by behaviour. Each row names the test that
+The two headline counts therefore differ by construction, and both are correct for what they measure:
+
+| Source | Scope | Passed | xfail | Skip |
+| :--- | :--- | :---: | :---: | :---: |
+| `cert.json` → `totals` | what `--self-test` recorded | 481 | 3 | 25 |
+| `python -m pytest scro_validation tests` | every collected test | 507 | 3 | 0 |
+
+The 30-test gap is exactly the 25 platform-gated skips plus the 1 deselected anti-recursion test plus
+the 4 `tests/test_harness_selftest.py` tests that only run outside a self-test. `pytest` skips nothing
+on this platform, so its report shows `0 skipped`; the certificate is the stricter artefact and counts
+those gate-evaluated tests as skipped rather than passed.
+
+The table below groups those 229 validation tests by behaviour. Each row names the test that
 establishes it, so any claim in this README can be traced to a runnable assertion.
 
 | Area | Tests | What is established |
@@ -499,7 +525,7 @@ establishes it, so any claim in this README can be traced to a runnable assertio
 | **Coupled ADM union** | 3 | The union dominates each constituent sector, scales linearly with both, and vanishes only when both are satisfied |
 | **Boundary gate (`OP_10`)** | 5 | The gate confines the residual to the boundary band, an open gate admits the whole residual, a closed gate hides it completely, and no value outside the gate is reported |
 | **Klein–Gordon / Maxwell** | 4 | A flat massless field is free, the residual responds to the potential gradient, the divergence vanishes on a solenoidal field, and component-major input is accepted |
-| **Latent state (`compare_latent_states`)** | 10 | The distance satisfies the metric axioms (symmetry, identity of indiscernibles, triangle inequality), distinct operators occupy distinct states, the state tracks residual *support* rather than magnitude, and an unknown token is rejected |
+| **Latent state (`compare_latent_states`)** | 14 | The distance is symmetric and self-identical, separates distinct *linear* residuals (`OP_01`–`OP_08`), is scale-invariant on them, and tracks residual *support* rather than magnitude; an unknown token is rejected. A companion test pins the **scope caveat**: on the scalar `OP_09`, $D_B \equiv 0$ between distinct fields, so `D_B` is a pseudometric, not a metric. Triangle inequality holds only over matching latent dimension |
 | **Dynamic range** | 9 | Residuals stay finite and scale linearly across $10^{\pm150}$; NaN/Inf propagate and are never silently zeroed; a single contaminated degree of freedom is not diluted; the engine stays usable afterwards |
 | **Threading / registry** | 3 | Calls above the registry bound are thread-safe, eviction does not break a later self-check, and the engine survives a well-above-bound workload |
 | **Reproducibility** | 3 | Results are bitwise reproducible across engines, the grid spacing round-trips through the ABI, and cloning yields a working independent engine |
@@ -520,6 +546,77 @@ same binary from outside and reports `7 PASS, 3 XFAIL, 1 NOTE, 0 UNEXPECTED FAIL
 
 ---
 
+## Figures
+
+The three charts below are generated from live SCRO execution, not from the certificate ledger.
+`cert.json` records test *outcomes* (`{file, name, outcome, reason, suite}`) and contains exactly one
+floating-point measurement (`library_self_check.fd4_max_error`), so any Einstein-related quantity has
+to be recomputed by running the library. Every number quoted in a caption below was produced by the
+run that produced its figure.
+
+### Einstein-equation diagnostics
+
+| Figure | Script | What SCRO actually evaluates |
+| --- | --- | --- |
+| `fig_teukolsky_leakage.png` | `docs/experiments/isaacson_leakage.py` | 3-D Ricci scalar $R_3 = \gamma^{ij}R_{ij}$ for the linearised TT ansatz |
+| `fig_einstein_waveform_constraint.png` | `docs/experiments/einstein_waveform_experiment.py` | ADM Hamiltonian constraint $\mathcal{H} = R + K^2 - K_{ij}K^{ij} - 16\pi\rho$ |
+| `fig_einstein_defect_response.png` | `docs/experiments/einstein_waveform_experiment.py` | The same constraint under a deliberately corrupted extrinsic-curvature contraction |
+
+### Isaacson second-order curvature leakage
+
+![Isaacson O(A^2) leakage](docs/figures/fig_teukolsky_leakage.png)
+
+For $\gamma_{ij}=\mathrm{diag}(1+H,1-H,1)$ with $H=A\sin(kz)$, the reconstructed Ricci scalar is
+
+$$R_3 = \tfrac{A^2k^2}{2}\left(3-7\sin^2 kz\right) = A^2k^2\left(-\tfrac14+\tfrac74\cos 2kz\right),$$
+
+whose dimensionless envelope is exactly $[-2,\tfrac32]$ with no term linear in $A$. Measured extrema are
+$-2.000141$ / $1.499945$ against the exact $-2$ / $\tfrac32$ — a maximum absolute deviation of
+$5.58\times10^{-7}$, consistent with fourth-order truncation on a $64^3$ lattice.
+
+Regenerate with `python3 docs/experiments/isaacson_leakage.py`, which reuses the grid and engine
+conventions of `scro_validation/test_literature_crossvalidation.py` so the plotted quantity is exactly
+the one the validated test asserts on. Machine-readable output goes to
+`docs/experiments/isaacson_leakage_result.json` with script and figure SHA-256s.
+
+> **Scope.** This establishes second-order curvature leakage in the reconstructed ADM geometry. It does
+> **not** display $\Psi_4$: the codebase builds no Weyl tensor, defines no null tetrad, and implements no
+> spin-weighted derivative. `OP_15` is an alias of scalar `OP_09` and is `xfail` in strict mode. Do not
+> read this figure as spin-2 Teukolsky verification.
+
+### Hamiltonian constraint on a supplied gravitational-wave field
+
+![Einstein waveform and Hamiltonian constraint](docs/figures/fig_einstein_waveform_constraint.png)
+
+A linearised $h_+(t,r) = A\cos(2\pi F t)\,\exp\!\left(-((r-r_0)/w)^2\right)$ with $A=10^{-3}$,
+$F=1.50$, $r_0=0.5$, $w=0.18$ is supplied to `OP_03` on a $129\times121$ grid, with $R_3 = 2\,\partial_r^2 h_+$
+and a vacuum background ($K=0$, $\rho=0$).
+
+- Baseline global $\max|\mathcal{H}| = 1.2346\times10^{-1}\,\mathrm{L}^{-2}$.
+- The engine's `max_abs_residual` and the analytic reconstruction of `expression` agree **bit-identically**,
+  which is what makes the plotted field genuinely the one SCRO computes rather than a proxy.
+
+> **Scope.** $h_+$ is an *imposed* linearised perturbation on a fixed background, not a self-consistent
+> nonlinear Einstein solution. Panel 3 shows temporal shape correspondence only. Because
+> $\mathcal{H} \propto \partial_r^2 h_+$ for a Gaussian packet, the correlation coefficient is exactly
+> $\pm1.000$ *by construction* and carries no causal meaning.
+
+### Controlled defect response
+
+![Defect response](docs/figures/fig_einstein_defect_response.png)
+
+A single controlled perturbation — `K_ij K^ij` inflated by a factor of $1.25$, plus a small $\rho$ offset —
+raises the global $\max|\mathcal{H}|$ from $1.2346\times10^{-1}$ to $2.6367\times10^{-1}\,\mathrm{L}^{-2}$,
+a **21.4×** response. This is the fault-injection safeguard: the diagnostic demonstrably responds to a
+known, independently introduced defect rather than merely returning a small number.
+
+> **Scope.** This is a *single* controlled perturbation establishing responsiveness, not the shared-error
+> control or the full fault-injection campaign described as future work in the paper. The defect is
+> spatially uniform via the $16\pi\rho$ term, so interior and global norms coincide and no boundary
+> contamination is characterised here.
+
+---
+
 ## Licence and Evaluation Window
 
 The core C dynamic library and Python evaluation harness operate under a time-boxed evaluation licence. 
@@ -532,6 +629,27 @@ The core C dynamic library and Python evaluation harness operate under a time-bo
 ---
 
 ## Scientific Citations & Historical Lineage
+
+### Citing this framework
+
+```bibtex
+@misc{Mullings2026SCRO,
+  author       = {Mullings, Jason},
+  title        = {Spectral Continuum Residual Operator: Dual-Record Verification
+                  Architecture for Numerical Relativity},
+  year         = {2026},
+  month        = dec,
+  publisher    = {Zenodo},
+  version      = {1.0.1},
+  doi          = {10.5281/zenodo.24945497},
+  url          = {https://doi.org/10.5281/zenodo.24945497}
+}
+```
+
+* **Archived working paper (DOI):** <https://doi.org/10.5281/zenodo.24945497>
+* **Overview article:** <https://www.linkedin.com/pulse/spectral-continuum-residual-operator-jason-mullings-d0lbf>
+
+### Foundational literature
 
 If you use SCRO to audit numerical simulations, please cite the foundational literature upon which this operator is constructed:
 

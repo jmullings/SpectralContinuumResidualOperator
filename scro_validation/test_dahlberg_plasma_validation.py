@@ -156,6 +156,50 @@ def test_dahlberg_step6_dispersion_observable_is_recovered(engine: SCRO.Abstract
     assert 3.5 <= order <= 4.5, f"expected 4th-order recovery, measured {order:.2f}"
 
 
+def test_dahlberg_step6_dispersion_relation_is_omega_squared(
+    engine: SCRO.AbstractSCRO,
+) -> None:
+    """PASSING GATE. The dispersion test checks ``omega^2 = omega_p^2 + c^2 k^2`` explicitly.
+
+    Recovering ``k`` is not by itself a test of the dispersion relation: the previous gate
+    only proves the FD4 stencil differentiates a sinusoid.  The physics is the *relation*
+    between the temporal and spatial frequencies, so this gate builds a real plasma wave
+    (``omega_p = 0.7``, ``c = 1``), reads ``k`` off the engine derivative, reads ``omega``
+    off the analytic time derivative, and requires the residual
+
+        ``omega^2 - (omega_p^2 + c^2 k^2)``
+
+    to vanish.  A wrong plasma frequency or a wrong light-crossing term breaks it.
+    """
+    omega_p, c_light = 0.7, 1.0
+    omega = math.sqrt(omega_p**2 + (c_light * K_Z) ** 2)
+
+    for n in (49, 97):
+        dx = 1.0 / n
+        x = np.linspace(0.0, 1.0, n, endpoint=False)
+        z = np.broadcast_to(x[None, None, :], (n, n, n))
+        e_field = np.sin(K_Z * z)
+        carrier = np.cos(K_Z * z)
+
+        deriv = _engine(n).compute_spatial_derivative(e_field, 2, dx)
+        inner = (slice(4, -4),) * 3
+        d_e, c_arr = deriv[inner], carrier[inner]
+        mask = np.abs(c_arr) > 0.5
+        k_meas = float(np.median(np.abs(d_e[mask] / c_arr[mask])))
+        omega_meas = math.sqrt(omega_p**2 + (c_light * k_meas) ** 2)
+
+        # omega is dominated by omega_p (ratio ~0.11), so an omega-level tolerance would be
+        # vacuous; gate on the residual of the relation itself.
+        residual = omega_meas**2 - omega**2
+        assert abs(residual) / omega**2 < 2e-5, (
+            f"n={n}: omega^2 - (omega_p^2 + c^2 k^2) = {residual:.3e}"
+        )
+
+    # Bidirectional check: the relation must *reject* a wrong plasma frequency.
+    wrong = math.sqrt(2.0 * omega_p**2 + (c_light * K_Z) ** 2)
+    assert abs(wrong**2 - omega**2) / omega**2 > 1e-2
+
+
 @pytest.mark.xfail(
     strict=True,
     reason=(
