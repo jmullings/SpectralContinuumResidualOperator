@@ -72,7 +72,9 @@ def _curl(icro: SCRO.AbstractSCRO, field: np.ndarray, dx: float) -> np.ndarray:
     ``field`` is component-major ``(3, n, n, n)``; the trailing three axes are the
     spatial lattice, so slices must never include the component axis.
     """
-    d = lambda component, axis: icro.compute_spatial_derivative(component, axis, dx)
+    def d(component: np.ndarray, axis: int) -> np.ndarray:
+        return icro.compute_spatial_derivative(component, axis, dx)
+
     return np.stack([
         d(field[2], 1) - d(field[1], 2),
         d(field[0], 2) - d(field[2], 0),

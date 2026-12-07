@@ -10,7 +10,7 @@ layer of the original ICRO module:
   * the engine classes (``StandardGridSCRO`` / ``HighOrderFD6SCRO`` / ``FourierSpectralSCRO``) as thin
     handles onto the Rust engine -- every SWI operator and differential tool is a call into Rust;
   * the raw-field entrypoints (``evaluate_*_from_fields``);
-  * all 16 classical field-equation functions (``evaluate_*``);
+  * all 21 classical field-equation functions (``evaluate_*``);
   * ``main()``, the demo / self-check, in the same scope and order as the original.
 
 Encapsulation: the Hilbert-Schmidt workspace stays inside the Rust library.  The only things that cross

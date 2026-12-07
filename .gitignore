@@ -30,7 +30,6 @@ ENV/
 
 # --- Generated validation output ------------------------------------------
 # Emitted by `python scro_harness.py --self-test [--out ...]`.
-cert.json
 cli_cert.json
 
 # --- Logs / scratch --------------------------------------------------------

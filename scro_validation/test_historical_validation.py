@@ -3,7 +3,7 @@
 ``scro.rs`` has been removed and the folder is now public, so the dylib is the only
 artefact that carries the behaviour.  This suite pins the *historical* Python SDK
 surface (``INDEPENDENT_CONTINUUM_RESIDUAL_OPERATOR`` and its July 2026 test set) and
-checks the binary still reproduces it exactly: the 16 classical field functions, the
+checks the binary still reproduces it exactly: the 21 classical field functions, the
 11 SWI operators, the residual-record schema, the self-check report and the licence
 clause that shipped in the original SUT.
 
@@ -138,7 +138,7 @@ def test_operator_delegates_to_rust_rather_than_reimplementing(name: str) -> Non
 
 
 # ==============================================================================================
-# 4. The 20 classical field functions still evaluate
+# 4. The 21 classical field functions still evaluate
 # ==============================================================================================
 
 HISTORICAL_FIELD_FUNCTIONS = [

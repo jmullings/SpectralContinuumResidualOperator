@@ -81,7 +81,7 @@ SpectralContinuumResidualOperator/
 
 ## Verified Test Matrix
 
-As measured on Python 3.14.10 / Darwin (Apple Silicon, ARM64) against `libscro.dylib` SHA-256 `78d7635e…15f3e7`, the run executes **482 collected tests: 479 pass, 3 are strict `xfail`, 0 fail** — of which **201 are validation tests** across the four `scro_validation` suites and 280 are harness unit tests. These numbers measure *functional regression* against the shipped binary:
+As measured on Python 3.14.10 / Darwin (Apple Silicon, ARM64) against `libscro.dylib` SHA-256 `78d7635e…15f3e7`, the run executes **482 collected tests: 479 pass, 3 are strict `xfail`, 0 fail** — of which **201 are validation tests** across the four `scro_validation` suites and 281 are harness unit tests. These numbers measure *functional regression* against the shipped binary:
 
 | Test Suite | Module | Collected | Passed | xfail | Failed | Primary Focus |
 | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
@@ -89,7 +89,7 @@ As measured on Python 3.14.10 / Darwin (Apple Silicon, ARM64) against `libscro.d
 | **Present Validation** | `scro_validation.test_present_validation` | 38 | 36 | 2 | 0 | Operator availability, reconstruction schemes, Z4 damping, Pretorius order, coupled union |
 | **Independent Validation**| `scro_validation.test_independent_validation` | 92 | 92 | 0 | 0 | Decoupled FD4/FD6/FFT, per-axis differentiation, latent metric axioms, ADM constraint bounds |
 | **Dahlberg Plasma Benchmark**| `scro_validation.test_dahlberg_plasma_validation` | 5 | 4 | 1 | 0 | External-reference dispersion recovery; manufactured solution, refinement order, band sensitivity, roundoff floor; dynamic-sheath gate |
-| **Harness Unit Suite** | `tests.*` | 280 | 280 | 0 | 0 | Native ABI bindings, memory management, thread contention, certificate verification, black-box audit |
+| **Harness Unit Suite** | `tests.*` | 281 | 281 | 0 | 0 | Native ABI bindings, memory management, thread contention, certificate verification, black-box audit |
 | **TOTALS** | **5 Suites** | **482** | **479** | **3** | **0** | **0 failures across all executed tests** |
 
 The three strict `xfail` gates are:
@@ -376,7 +376,7 @@ is independent: `tests/` can run without `scro_validation/` and vice versa. The 
 package-level import in `scro_validation/__init__.py`, which also pins `EXPECTED_ABI_VERSION` and the
 17-symbol export set.
 
-### Harness unit tests (`tests/`, 280 tests)
+### Harness unit tests (`tests/`, 281 tests)
 
 | Application surface | Pinned by | Representative tests |
 | :--- | :--- | :--- |
@@ -393,7 +393,7 @@ package-level import in `scro_validation/__init__.py`, which also pins `EXPECTED
 
 | Application surface | Pinned by | Representative tests |
 | :--- | :--- | :--- |
-| Frozen SDK contract: 16 `evaluate_*` functions, 11 operators, residual-record schema, licence clause | `scro_validation/test_historical_validation.py` (66) | `test_image_actually_loads_and_reports_the_frozen_abi`, `test_image_exports_exactly_the_published_symbol_set` |
+| Frozen SDK contract: 21 `evaluate_*` functions, 11 operators, residual-record schema, licence clause | `scro_validation/test_historical_validation.py` (66) | `test_image_actually_loads_and_reports_the_frozen_abi`, `test_image_exports_exactly_the_published_symbol_set` |
 | Dual-record invariants, Mandel isometry, Pretorius `Q_R`, Z4 damping, coupled union | `scro_validation/test_present_validation.py` (38, 2 `xfail`) | `test_teukolsky_wave_residual_vanishes_for_a_source_free_tt_wave` *(xfail)*, `test_schwarzschild_static_slice_responds_to_the_mass_parameter` *(xfail)* |
 | Scheme independence (FD4 / FD6 / Fourier), per-axis convergence, tensor calculus, latent metric axioms, dynamic range, threading | `scro_validation/test_independent_validation.py` (92) | `test_the_second_derivative_converges_at_fourth_order_on_every_axis` |
 | External analytic benchmark: Dahlberg 7-step protocol (dispersion, manufactured solution, refinement order, band sensitivity, roundoff floor, sheath gate) | `scro_validation/test_dahlberg_plasma_validation.py` (5, 1 `xfail`) | `test_dahlberg_steps2_to5_dynamic_residual_converges_at_stencil_order`, `test_dahlberg_step4_band_sensitivity_reports_a_uniform_order`, `test_dahlberg_step5_order_is_withheld_below_the_roundoff_floor`, `test_dahlberg_step1_sheath_residual_converges_on_the_exact_wave` *(xfail)* |
@@ -470,9 +470,9 @@ scoped to the four validation suites:
 ```
   VALIDATION TESTS EXECUTED
     historical_validation (66 tests: 66 passed)
-      [✓] scro_validation/test_historical_validation.py::test_image_reports_the_frozen_abi
+      [✓] scro_validation/test_historical_validation.py::test_image_actually_loads_and_reports_the_frozen_abi
       ...
-    Total: 198 validation tests executed (280 harness unit tests not listed)
+    Total: 198 validation tests executed (281 harness unit tests not listed)
 ```
 
 The table below groups those 198 validation tests by behaviour. Each row names the test that
