@@ -472,8 +472,12 @@ scoped to the four validation suites:
     historical_validation (66 tests: 66 passed)
       [✓] scro_validation/test_historical_validation.py::test_image_actually_loads_and_reports_the_frozen_abi
       ...
-    Total: 198 validation tests executed (281 harness unit tests not listed)
+    Total: 198 validation tests executed (280 harness unit tests not listed)
 ```
+
+The `280` is not a rounding of the `281` unit tests above: `--self-test` cannot run
+`tests/test_harness_selftest.py`, whose 26 tests invoke `--self-test` themselves. The harness omits that
+suite to avoid unbounded recursion, so the self-test sees 280 of the 281.
 
 The table below groups those 198 validation tests by behaviour. Each row names the test that
 establishes it, so any claim in this README can be traced to a runnable assertion.
