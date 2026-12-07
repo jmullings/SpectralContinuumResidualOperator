@@ -1,0 +1,55 @@
+{
+  "schema": "scro-defect-detection/2",
+  "grid": {
+    "n": 16,
+    "dx": 0.1
+  },
+  "alpha0": 1.0,
+  "K0": 0.1,
+  "arm_a_shared_defect": {
+    "solver_convention": "d_t gamma + L_beta gamma - 2 alpha K = 0  (WRONG sign on K)",
+    "solver_self_check_max_abs": 0.0,
+    "scro_op_05_max_abs": 0.4,
+    "convention_discrepancy": 0.4,
+    "detection_ratio": 1.0,
+    "solver_is_blind": true,
+    "scro_detects": true,
+    "scro_expression": "dt_gamma_ij - lie_beta_gamma_ij + 2 * alpha * K_ij"
+  },
+  "arm_b_k_sign_convention": {
+    "op_05_correct_convention": 1.2,
+    "op_05_k_sign_flipped": 0.8,
+    "op_05_detects": true,
+    "op_03_correct": 3.469446951953614e-18,
+    "op_03_k_sign_flipped": 3.469446951953614e-18,
+    "op_03_invariant": true,
+    "op_04_correct": 0.05,
+    "op_04_k_sign_flipped": 0.15000000000000002,
+    "op_04_detects": true
+  },
+  "arm_c_operand_errors": {
+    "baseline_max_abs": 3.469446951953614e-18,
+    "injected_error_size": 0.05,
+    "cases": {
+      "sign_error_R3": 0.10000000000000002,
+      "index_error_K_contract": 0.27,
+      "dropped_matter": 0.030000000000000006,
+      "k_trace_flip_invariant": 3.469446951953614e-18
+    },
+    "all_detected_except_invariant": {
+      "sign_error_R3": true,
+      "index_error_K_contract": true,
+      "dropped_matter": true,
+      "k_trace_flip_invariant": true
+    }
+  },
+  "arm_d_both_wrong": {
+    "reference_evaluator_residual": 0.0,
+    "scro_correct_operator_residual": 0.4,
+    "simulated_shared_bug_operator_residual": 0.0,
+    "reference_is_blind": true,
+    "shared_bug_operator_would_be_blind": true,
+    "scro_correct_operator_catches": true,
+    "conclusion": "A defect shared between a reference evaluator and a SCRO operator is invisible to both. Arm A detection requires the operator to have been transcribed correctly; that assumption cannot be checked from inside the framework."
+  }
+}

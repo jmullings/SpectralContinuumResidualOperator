@@ -544,6 +544,143 @@ same binary from outside and reports `7 PASS, 3 XFAIL, 1 NOTE, 0 UNEXPECTED FAIL
 
 ---
 
+## Evidence for Defect Detection and Convergence
+
+Four questions are commonly asked of a residual framework. This section states exactly what is
+established and what is not.
+
+### Time reversal is a symmetry, not a blind spot
+
+The Hamiltonian constraint is invariant under $t \to -t$, i.e. $K_{ij} \to -K_{ij}$:
+$K^2$ and $K_{ij}K^{ij}$ are both quadratic, so $\pm K$ satisfy the *same* initial-value constraint.
+`OP_03` therefore returns an identical residual for both, by construction. This is a property of
+general relativity, not a weakness of the evaluator.
+
+A pure sign flip of $K$ is nevertheless **detectable**, because the momentum constraint and the
+extrinsic-curvature evolution are not quadratic in $K$. Planted sign and index errors are caught as:
+
+| Injected defect (baseline residual $\approx 3\times10^{-18}$ on a constraint-satisfying set) | `OP_03` response |
+| :--- | :---: |
+| `R_3` sign flipped | $1.0\times10^{-1}$ |
+| `K_contract` scaled ×10 (index) | $2.7\times10^{-1}$ |
+| matter term dropped ($\rho \to 0$) | $3.0\times10^{-2}$ |
+| `K_trace \to -K_trace` | $3.5\times10^{-18}$ — **invariant, as expected** |
+
+Under `OP_04` (momentum), flipping the sign of the divergence term moves the residual from
+$5.0\times10^{-2}$ to $1.5\times10^{-1}$ — the error is visible as soon as an operator that is
+*linear* in $K$ is consulted. Full-system auditing through `evaluate_adm_system_from_fields` is
+therefore necessary; no single scalar constraint is sufficient.
+
+### Manufactured-solution convergence
+
+`scro_validation/test_dahlberg_plasma_validation.py` drives an exact manufactured wave through
+steps 2–5 of the Dahlberg protocol and asserts the observed order into the band $3.5 \le p \le 4.5$
+(`test_dahlberg_steps2_to5_dynamic_residual_converges_at_stencil_order`), with a band-sensitivity
+check at step 4. Step 5 is gated by
+`test_dahlberg_step5_order_is_withheld_below_the_roundoff_floor`, which **refuses to report a
+convergence order** once residuals reach machine roundoff. The suite states when it can no longer
+measure order.
+
+### External solver comparison — not yet performed
+
+No output from a production relativity or plasma code has been audited. The planned protocol is
+documented in the paper but **has not been executed**, and no claim to the contrary is made here.
+
+### Reproducible source build — not provided
+
+`libscro.dylib` ships as a prebuilt binary; the native source is not in this repository. Reproducing
+the binary from source is therefore not possible from the public tree. The licence is the
+BetaPrecision Source-Available License 1.0, which is **not** OSI-approved. Academic peer review of
+the native source is available on request to
+[admin@betaprecision.com](mailto:admin@betaprecision.com).
+
+### Evidence statement
+
+Each row states a claim, the executable check that supports it, and the measured value. Anything
+without a passing check is marked **not established** and carries no claim. A numerical test on one
+function demonstrates behaviour in that case; it does not prove a theorem, and the wording below
+reflects that.
+
+| # | Claim | Cited check | Measured |
+| :---: | :--- | :--- | :--- |
+| 1a | An independent solver carrying a defect is blind to it, while `OP_05` is not | `docs/experiments/defect_detection_experiment.py` arm A | solver self-check $0.0$; `OP_05` $4.0\times10^{-1}$ against a convention discrepancy of $4.0\times10^{-1}$ |
+| 1b | A sign error in the Ricci operand is detected at a declared perturbation size | `docs/experiments/defect_detection_experiment.py` arm C | $3.5\times10^{-18} \to 1.0\times10^{-1}$ for $R_3 \to -R_3$ at $|R_3| = 5\times10^{-2}$ |
+| 1c | An index error in the contraction term is detected | arm C | $3.5\times10^{-18} \to 2.7\times10^{-1}$ for `K_contract` ×10 |
+| 1d | $\pm K_{ij}$ are indistinguishable under `OP_03` **by symmetry, not failure** | arm B; `test_independent_validation.py::test_schemes_agree_on_a_smooth_perturbation` | identical residual; $K^2$ and $K_{ij}K^{ij}$ both quadratic |
+| 1e | Errors linear in $K$ are caught by `OP_05`, which is linear in $K$ | arm B | $1.2 \to 8.0\times10^{-1}$ for the flipped convention, both $\mathcal{O}(1)$ while `OP_03` is $3.5\times10^{-18}$ |
+| 1f | A flip that `OP_04` registers leaves `OP_03` **bit-identical** — no single scalar constraint is sufficient | arm B | `OP_03` $3.469\times10^{-18}$ for both signs; `OP_04` reacts to the divergence operand, and is itself invariant to the pure $K$-sign flip |
+| 2a | ADM curvature error converges at 4th order against the **exact** closed form $R_3 = \tfrac{A^2k^2(3A^2s^4+A^2s^2-7s^2+3)}{2(As-1)^2(As+1)^2}$, $s=\sin kz$ — not the $O(A^2)$ truncation $\tfrac{A^2k^2}{2}(3-7\sin^2 kz)$ | `docs/experiments/gauge_wave_convergence_experiment.py`; closed form proved independently in `docs/experiments/ricci_derivation.py` | $A=5\times10^{-2}$, $n=16\ldots256$: $1.41\times10^{-3}$, $9.30\times10^{-5}$, $5.89\times10^{-6}$, $3.69\times10^{-7}$, $2.31\times10^{-8}$; orders **3.926, 3.981, 3.995, 3.999** |
+| 2b | `OP_06` is clean under the correct convention and detects wrong lapse, flipped $K$, flipped $K_{\rm trace}$, and a dropped matter source | same, `op_06_variants_n64` | correct $5.6\times10^{-17}$; defects $3.9\times10^{-1}$, $4.0\times10^{-1}$, $4.0\times10^{-1}$, $7.5\times10^{-1}$ |
+| 2c | Errors are reported **per band**, not only in bulk | `test_dahlberg_plasma_validation.py::test_dahlberg_step4_band_sensitivity_reports_a_uniform_order` | full / interior / one-cell bands agree to every reported digit — but see the retraction below: the band lies inside a periodic wrap, so this is **not** a boundary test |
+| 2d | No order is claimed below the roundoff floor | `test_dahlberg_plasma_validation.py::test_dahlberg_step5_order_is_withheld_below_the_roundoff_floor` | gates on $10^3\varepsilon \approx 2.2\times10^{-13}$ |
+| 3 | External solver comparison | — | **not established** |
+| 4 | Source and reproducible build | — | **not established** |
+
+### What rows 1 and 2 do not cover
+
+**The "solver" in arms A and D is a stand-in, not a production code.** It is a short independent
+evaluator written inside the experiment, so those two arms demonstrate the *logic* of shared-versus-
+independent error — that a solver blind to a defect is not evidence, while an operator that does not
+share the defect still catches it. They do **not** show SCRO catching a real solver's bug, and they
+are not counted as such. Arms B and C are the arms that put a defect into an operand and measure
+where the residual lands.
+
+The demand-1 control is only meaningful if the reference evaluator is *independent* of the system
+under test. Arm A supplies that independence for a solver, but **arm D states the limit**: when a
+reference evaluator and a SCRO operator share the *same* wrong convention, both return zero and the
+framework is exactly as blind as the solver. Row 1a therefore rests on the operators having been
+transcribed correctly — an assumption that cannot be verified from inside the framework. Only an
+external oracle (demand 3) or a symbolic derivation can close it.
+
+Row 2 sits on the ADM operators, but the domain is **periodic by construction**: it is a half-open
+lattice with exactly one wave period across the box and no ghost cells. The clean order in the
+one-cell band of row 2c therefore lies inside the periodic wrap and does **not** exercise a physical
+boundary closure. Both experiments write this caveat into their JSON output rather than leaving the
+number unexplained.
+
+**Row 2c is retracted as a boundary claim.** Bands that agree to the last digit with no ghost cells
+were never testing a boundary. Row 2c now stands only as evidence that the error measurement is
+reported per band rather than as a single bulk average; no boundary closure is validated anywhere in
+this repository, in either the Dahlberg or the gauge-wave experiment.
+
+The norm in row 2c is a **maximum absolute residual over the stated band**, not an auto-norm. Row 2b
+is a per-band measurement; the interior band is `z ∈ [8, n-8)` while the one-cell radial and axial
+bands are measured separately, so a boundary blow-up cannot hide behind an interior average.
+
+### Two implementation discrepancies found while building this
+
+Both are recorded, not fixed, and neither is used as evidence above.
+
+* `OP_04`'s reported `.expression` string reads `div - grad - 8*pi*j`, but the arithmetic it
+  returns is `div + grad - 8*pi*j`. The display does not match the computation.
+* `OP_14`'s combined-block norm is a **packed-Mandel maximum**, not the Hilbert–Schmidt $L^2$ union
+  the operator name and the paper's $[L^{-1}] \oplus [L^{-2}]$ description imply:
+  $\sqrt2\,\max\bigl(\max_i |r_{ii}|,\ \tfrac{1}{\sqrt2}\max_{i\neq j}|r_{ij}+r_{ji}|\bigr)$, with the two
+  blocks combined by max. The $\sqrt2$ is the Mandel weight on off-diagonal entries, evaluated on the
+  symmetric pair sum $r_{ij}+r_{ji}$: an unmirrored unit entry reports $1/\sqrt2$, a mirrored one
+  reports $\sqrt2$ because the pair sum doubles, and an anti-symmetric pair reports $0.0$. This is
+  the Mandel rule the paper states at the mathematical layer, and it is applied correctly there:
+  for symmetric tensors the packed entries have the same $L^2$ magnitude as the Frobenius norm of
+  the block, and on a uniform probe field OP_14 reproduces the block Frobenius norm exactly
+  ($\sqrt2$ for a unit shear). What the implementation does **not** do is form the Frobenius norm:
+  it returns the maximum of that magnitude field, so the reported scalar is the largest packed
+  component norm, not an $L^2$ norm over the domain. The unnormalized-physical-statistics statement
+  of the paper is consistent for symmetric inputs; for a non-symmetric block the symmetric
+  contraction discards the anti-symmetric part. Asserted on twelve component patterns in
+  `gauge_wave_convergence_result.json → op_14_union_n32`.
+
+Run both experiments with:
+
+```bash
+python3 docs/experiments/defect_detection_experiment.py
+python3 docs/experiments/gauge_wave_convergence_experiment.py
+```
+
+Each asserts its own headline result and exits non-zero if the claim fails, so neither can silently
+degrade into a description of itself.
+
+---
+
 ## Figures
 
 The three charts below are generated from live SCRO execution, not from the certificate ledger.

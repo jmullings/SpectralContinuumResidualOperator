@@ -1,0 +1,250 @@
+{
+  "schema": "scro-gauge-wave-convergence/3",
+  "configuration": {
+    "ansatz": "gamma = diag(1+H, 1-H, 1), H = A sin(kz)",
+    "amplitude": 0.05,
+    "k": 6.283185307179586,
+    "reference": "exact R_3 = A^2 k^2 (3A^2 s^4 + A^2 s^2 - 7 s^2 + 3) / (2 (A s - 1)^2 (A s + 1)^2), s = sin(kz); no truncation",
+    "reference_truncation_rel": 0.0,
+    "reference_derivation": "sympy Christoffel/Ricci construction, docs/experiments/ricci_derivation.py",
+    "domain": "periodic, half-open lattice, one wave period across the box",
+    "ghost_cells": "none"
+  },
+  "quantity": "max |R_3(lattice stencil) - R_3(exact)|",
+  "resolutions": [
+    16,
+    32,
+    64,
+    128,
+    256
+  ],
+  "errors": [
+    0.0014133717174663607,
+    9.300954515215065e-05,
+    5.888366436751502e-06,
+    3.692079467154663e-07,
+    2.3092703471672138e-08
+  ],
+  "observed_orders": [
+    3.925618353730438,
+    3.9814394220128806,
+    3.9953619434656744,
+    3.9989246204563265
+  ],
+  "op_05_defect_signal": {
+    "32": {
+      "residual": 0.05,
+      "expected_magnitude": 0.05,
+      "expression": "dt_gamma_ij - lie_beta_gamma_ij + 2 * alpha * K_ij"
+    },
+    "64": {
+      "residual": 0.05,
+      "expected_magnitude": 0.05,
+      "expression": "dt_gamma_ij - lie_beta_gamma_ij + 2 * alpha * K_ij"
+    }
+  },
+  "op_06_variants_n64": {
+    "correct_convention": 5.551115123125783e-17,
+    "wrong_lapse": 0.39398223686155026,
+    "flipped_K_convention": 0.39999999999999997,
+    "flipped_K_trace": 0.39999999999999997,
+    "dropped_matter_source": 0.7539822368615503
+  },
+  "op_14_union_n32": {
+    "component_probes": [
+      {
+        "probe": "unmirrored_offdiag",
+        "reported": 0.7071067811865476,
+        "predicted": 0.7071067811865475,
+        "matches": true,
+        "max_abs_diagonal": 0.0,
+        "max_abs_offdiagonal": 1.0,
+        "max_abs_pair_sum": 1.0,
+        "asymmetric_input": true
+      },
+      {
+        "probe": "half_mirrored",
+        "reported": 1.0606601717798214,
+        "predicted": 1.0606601717798212,
+        "matches": true,
+        "max_abs_diagonal": 0.0,
+        "max_abs_offdiagonal": 1.0,
+        "max_abs_pair_sum": 1.5,
+        "asymmetric_input": true
+      },
+      {
+        "probe": "antisymmetric_pair",
+        "reported": 0.0,
+        "predicted": 0.0,
+        "matches": true,
+        "max_abs_diagonal": 0.0,
+        "max_abs_offdiagonal": 1.0,
+        "max_abs_pair_sum": 0.0,
+        "asymmetric_input": true
+      },
+      {
+        "probe": "identity",
+        "reported": 1.0,
+        "predicted": 1.0,
+        "matches": true,
+        "max_abs_diagonal": 1.0,
+        "max_abs_offdiagonal": 0.0,
+        "max_abs_pair_sum": 0.0,
+        "frobenius_norm": 1.7320508075688772,
+        "asymmetric_input": false
+      },
+      {
+        "probe": "diag_1_2_3",
+        "reported": 3.0,
+        "predicted": 3.0,
+        "matches": true,
+        "max_abs_diagonal": 3.0,
+        "max_abs_offdiagonal": 0.0,
+        "max_abs_pair_sum": 0.0,
+        "frobenius_norm": 3.7416573867739413,
+        "asymmetric_input": false
+      },
+      {
+        "probe": "pure_shear_mirrored",
+        "reported": 1.4142135623730951,
+        "predicted": 1.414213562373095,
+        "matches": true,
+        "max_abs_diagonal": 0.0,
+        "max_abs_offdiagonal": 1.0,
+        "max_abs_pair_sum": 2.0,
+        "frobenius_norm": 1.4142135623730951,
+        "asymmetric_input": false
+      },
+      {
+        "probe": "all_shear_mirrored",
+        "reported": 1.4142135623730951,
+        "predicted": 1.414213562373095,
+        "matches": true,
+        "max_abs_diagonal": 0.0,
+        "max_abs_offdiagonal": 1.0,
+        "max_abs_pair_sum": 2.0,
+        "frobenius_norm": 2.449489742783178,
+        "asymmetric_input": false
+      },
+      {
+        "probe": "diag1_off2",
+        "reported": 2.8284271247461903,
+        "predicted": 2.82842712474619,
+        "matches": true,
+        "max_abs_diagonal": 1.0,
+        "max_abs_offdiagonal": 2.0,
+        "max_abs_pair_sum": 4.0,
+        "frobenius_norm": 3.0,
+        "asymmetric_input": false
+      },
+      {
+        "probe": "diag2_off1",
+        "reported": 2.0,
+        "predicted": 2.0,
+        "matches": true,
+        "max_abs_diagonal": 2.0,
+        "max_abs_offdiagonal": 1.0,
+        "max_abs_pair_sum": 2.0,
+        "frobenius_norm": 2.449489742783178,
+        "asymmetric_input": false
+      },
+      {
+        "probe": "diag2_off3",
+        "reported": 4.242640687119286,
+        "predicted": 4.242640687119285,
+        "matches": true,
+        "max_abs_diagonal": 2.0,
+        "max_abs_offdiagonal": 3.0,
+        "max_abs_pair_sum": 6.0,
+        "frobenius_norm": 4.69041575982343,
+        "asymmetric_input": false
+      },
+      {
+        "probe": "diag3_off1",
+        "reported": 3.0,
+        "predicted": 3.0,
+        "matches": true,
+        "max_abs_diagonal": 3.0,
+        "max_abs_offdiagonal": 1.0,
+        "max_abs_pair_sum": 2.0,
+        "frobenius_norm": 3.3166247903554,
+        "asymmetric_input": false
+      },
+      {
+        "probe": "mixed",
+        "reported": 7.0710678118654755,
+        "predicted": 7.071067811865475,
+        "matches": true,
+        "max_abs_diagonal": 3.0,
+        "max_abs_offdiagonal": 5.0,
+        "max_abs_pair_sum": 10.0,
+        "frobenius_norm": 8.011242100947893,
+        "asymmetric_input": false
+      }
+    ],
+    "unmirrored_offdiag_probe": {
+      "reported": 0.7071067811865476,
+      "expected_if_offdiag_weight_half": 0.7071067811865476,
+      "expected_if_offdiag_weight_one": 1.0,
+      "note": "A single unmirrored off-diagonal entry of 1 reports 1/sqrt(2), not 1.0 and not sqrt(2). Mirrored probes report sqrt(2) only because the pair sum doubles."
+    },
+    "antisymmetric_probe": {
+      "reported": 0.0,
+      "expected_if_symmetric_contraction": 0.0,
+      "expected_if_plain_component_max": 1.0
+    },
+    "block_pair_probes": [
+      {
+        "kin": 0.001,
+        "ext": 0.002,
+        "max_abs_residual": 0.0028284271247461905,
+        "sqrt2_max": 0.0028284271247461905,
+        "hypot_ruled_out": 0.00223606797749979,
+        "matches_sqrt2_max": true
+      },
+      {
+        "kin": 0.003,
+        "ext": 0.004,
+        "max_abs_residual": 0.005656854249492381,
+        "sqrt2_max": 0.005656854249492381,
+        "hypot_ruled_out": 0.005,
+        "matches_sqrt2_max": true
+      },
+      {
+        "kin": 0.001,
+        "ext": 0.0,
+        "max_abs_residual": 0.0014142135623730952,
+        "sqrt2_max": 0.0014142135623730952,
+        "hypot_ruled_out": 0.001,
+        "matches_sqrt2_max": true
+      },
+      {
+        "kin": 0.0,
+        "ext": 0.002,
+        "max_abs_residual": 0.0028284271247461905,
+        "sqrt2_max": 0.0028284271247461905,
+        "hypot_ruled_out": 0.002,
+        "matches_sqrt2_max": true
+      }
+    ],
+    "observed_formula": "sqrt(2)*max(max|diag|, (1/sqrt(2))*max|r_ij+r_ji|) -- a packed-Mandel max",
+    "matches_closed_form": true,
+    "uniform_blocks_reduce_to_sqrt2_max": true,
+    "symmetric_mandel_contraction": true,
+    "offdiagonal_half_weight": true,
+    "note": "The reviewer's sqrt(2) is real but is the Mandel weight on off-diagonal components of the packed vector, evaluated on the symmetric pair sum r_ij+r_ji. It is NOT a block-combination factor and NOT an over-report of physical error: an off-diagonal component of magnitude m enters the packed vector as sqrt(2)*m*(1/sqrt(2)) = m, the same total weight as a diagonal component. What the reviewer is right about is that this is a packed-vector maximum, not a maximum over physical components, so it is not an L2 Hilbert-Schmidt norm: the Frobenius norm of a pure shear is 41.4% larger than the reported scalar. l2_union stays ruled out, both numerically and on unit grounds."
+  },
+  "band_sensitivity": {
+    "32": {
+      "full_volume": 9.300954515215065e-05,
+      "interior_4cell": 9.300954515215065e-05,
+      "exclude_1cell": 9.300954515215065e-05
+    },
+    "64": {
+      "full_volume": 5.888366436751502e-06,
+      "interior_4cell": 5.888366436751502e-06,
+      "exclude_1cell": 5.888366436751502e-06
+    }
+  },
+  "boundary_caveat": "The domain is periodic and has no ghost cells, so the 'exclude_1cell' band lies inside the periodic wrap. Its clean order does NOT test a physical boundary closure and is not claimed as evidence of boundary treatment."
+}
