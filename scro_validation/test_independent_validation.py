@@ -23,6 +23,8 @@ import numpy as np
 import pytest
 
 from . import SCRO, flat_metric, record_dict
+from ._utils import interior_slice
+from .harness import SCROHarness
 
 N = 8
 Z = (N, N, N)
@@ -52,23 +54,29 @@ SCHEMES = ["StandardGridSCRO", "HighOrderFD6SCRO", "FourierSpectralSCRO"]
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
-def test_flat_vacuum_hamiltonian_is_zero_for_every_scheme(scheme: str) -> None:
-    eng = getattr(SCRO, scheme)(dx=0.1, target_dim=9)
-    rec = SCRO.evaluate_hamiltonian_from_fields(eng, flat_metric(Z), np.zeros((3, 3) + Z))
+def test_flat_vacuum_hamiltonian_is_zero_for_every_scheme(
+    harness: SCROHarness, scheme: str
+) -> None:
+    harness.use(scheme, dx=0.1)
+    rec = harness.from_fields("hamiltonian", gamma=flat_metric(Z), K=np.zeros((3, 3) + Z))
     assert rec.max_abs_residual < 1e-9
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
-def test_flat_vacuum_momentum_is_zero_for_every_scheme(scheme: str) -> None:
-    eng = getattr(SCRO, scheme)(dx=0.1, target_dim=9)
-    rec = SCRO.evaluate_momentum_from_fields(eng, flat_metric(Z), np.zeros((3, 3) + Z))
+def test_flat_vacuum_momentum_is_zero_for_every_scheme(
+    harness: SCROHarness, scheme: str
+) -> None:
+    harness.use(scheme, dx=0.1)
+    rec = harness.from_fields("momentum", gamma=flat_metric(Z), K=np.zeros((3, 3) + Z))
     assert rec.max_abs_residual < 1e-9
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
-def test_every_scheme_returns_the_same_record_contract(scheme: str) -> None:
-    eng = getattr(SCRO, scheme)(dx=0.1, target_dim=9)
-    rec = eng.swi_op_07_stress_energy_conservation(np.full((4,) + Z, 0.5))
+def test_every_scheme_returns_the_same_record_contract(
+    harness: SCROHarness, scheme: str
+) -> None:
+    harness.use(scheme, dx=0.1)
+    rec = harness.eval("OP_07", div_T=np.full((4,) + Z, 0.5))
     for name in ("operator_id", "sector", "expression", "units", "status",
                  "latent_operator_token"):
         assert isinstance(getattr(rec, name), str), name
@@ -77,24 +85,24 @@ def test_every_scheme_returns_the_same_record_contract(scheme: str) -> None:
         assert isinstance(getattr(rec, name), float), name
 
 
-def test_the_operator_id_is_independent_of_the_stencil() -> None:
+def test_the_operator_id_is_independent_of_the_stencil(harness: SCROHarness) -> None:
     """The residual is a property of the physics, not of the discretisation."""
-    ids = {
-        getattr(SCRO, scheme)(dx=0.1, target_dim=9)
-        .swi_op_07_stress_energy_conservation(np.full((4,) + Z, 0.25))
-        .operator_id
-        for scheme in SCHEMES
-    }
+    ids = set()
+    for scheme in SCHEMES:
+        harness.use(scheme, dx=0.1)
+        ids.add(harness.eval("OP_07", div_T=np.full((4,) + Z, 0.25)).operator_id)
     assert len(ids) == 1
 
 
-def test_schemes_agree_on_a_smooth_perturbation() -> None:
+def test_schemes_agree_on_a_smooth_perturbation(harness: SCROHarness) -> None:
     """Different stencils must land on the same order of magnitude, not diverge."""
     gamma, K = _smooth_geometry()
     values = {}
     for scheme in SCHEMES:
-        eng = getattr(SCRO, scheme)(dx=0.1, target_dim=9)
-        values[scheme] = SCRO.evaluate_hamiltonian_from_fields(eng, gamma, K).max_abs_residual
+        harness.use(scheme, dx=0.1)
+        values[scheme] = harness.from_fields(
+            "hamiltonian", gamma=gamma, K=K
+        ).max_abs_residual
     reference = max(values.values())
     assert reference > 0.0
     for scheme, value in values.items():
@@ -399,13 +407,6 @@ def test_distinct_operators_occupy_distinct_latent_states(engine: SCRO.AbstractS
 #   * Metric-like arrays are 3x3 spatial, NOT 4x4 spacetime.
 #   * Matter sources must be full spatial arrays; scalars are not broadcast.
 
-_EDGE = 4
-
-
-def _interior(a: np.ndarray) -> np.ndarray:
-    return np.asarray(a)[..., _EDGE:-_EDGE, _EDGE:-_EDGE, _EDGE:-_EDGE]
-
-
 def _flat3(n: int) -> np.ndarray:
     return np.broadcast_to(np.eye(3)[:, :, None, None, None], (3, 3, n, n, n)).copy()
 
@@ -432,62 +433,62 @@ def _separable_wave(n: int, dx: float, kx: float, ky: float, kz: float) -> np.nd
     return np.sin(kx * x)[:, None, None] * np.cos(ky * x)[None, :, None] * np.sin(kz * x)[None, None, :]
 
 
-def test_a_linear_field_is_differentiated_exactly(engine: SCRO.AbstractSCRO) -> None:
+def test_a_linear_field_is_differentiated_exactly(harness: SCROHarness) -> None:
     n, dx = 16, 0.1
     field = 3.0 * _coordinate(n, dx) + 1.0
-    deriv = engine.compute_spatial_derivative(field, 2, dx)
-    assert np.max(np.abs(_interior(deriv) - 3.0)) < 1e-10
+    deriv = harness.d1(field, 2, dx=dx)
+    assert np.max(np.abs(interior_slice(deriv) - 3.0)) < 1e-10
 
 
-def test_a_transverse_constant_has_a_vanishing_derivative(engine: SCRO.AbstractSCRO) -> None:
+def test_a_transverse_constant_has_a_vanishing_derivative(harness: SCROHarness) -> None:
     """A field varying only along the last axis must not respond to axes 0 or 1."""
     n, dx = 16, 0.1
     field = 2.5 * _coordinate(n, dx)
     for axis in (0, 1):
-        deriv = engine.compute_spatial_derivative(field, axis, dx)
-        assert np.max(np.abs(_interior(deriv))) < 1e-10, f"axis {axis}"
+        deriv = harness.d1(field, axis, dx=dx)
+        assert np.max(np.abs(interior_slice(deriv))) < 1e-10, f"axis {axis}"
 
 
-def test_a_quadratic_field_has_an_exact_second_derivative(engine: SCRO.AbstractSCRO) -> None:
+def test_a_quadratic_field_has_an_exact_second_derivative(harness: SCROHarness) -> None:
     n, dx = 16, 0.1
     field = _coordinate(n, dx) ** 2
-    second = engine.compute_second_derivative(field, 2, dx)
-    assert np.max(np.abs(_interior(second) - 2.0)) < 1e-8
+    second = harness.d2(field, 2, dx=dx)
+    assert np.max(np.abs(interior_slice(second) - 2.0)) < 1e-8
 
 
-def test_the_derivative_operator_annihilates_a_constant(engine: SCRO.AbstractSCRO) -> None:
+def test_the_derivative_operator_annihilates_a_constant(harness: SCROHarness) -> None:
     field = np.full((16, 16, 16), 7.5)
-    assert np.max(np.abs(engine.compute_spatial_derivative(field, 1, 0.1))) < 1e-12
+    assert np.max(np.abs(harness.d1(field, 1, dx=0.1))) < 1e-12
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2])
-def test_a_ramp_is_differentiated_exactly_along_every_axis(engine: SCRO.AbstractSCRO, axis: int) -> None:
+def test_a_ramp_is_differentiated_exactly_along_every_axis(harness: SCROHarness, axis: int) -> None:
     """A ramp varying along `axis` must differentiate exactly on that axis and vanish on the others."""
     n, dx = 16, 0.1
     ramp = _coordinate_along(n, dx, axis)
-    deriv = engine.compute_spatial_derivative(ramp, axis, dx)
-    assert np.max(np.abs(_interior(deriv) - 1.0)) < 1e-10, f"axis {axis}"
+    deriv = harness.d1(ramp, axis, dx=dx)
+    assert np.max(np.abs(interior_slice(deriv) - 1.0)) < 1e-10, f"axis {axis}"
     for other in range(3):
         if other == axis:
             continue
-        assert np.max(np.abs(_interior(engine.compute_spatial_derivative(ramp, other, dx)))) < 1e-10
+        assert np.max(np.abs(interior_slice(harness.d1(ramp, other, dx=dx)))) < 1e-10
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2])
-def test_a_separable_wave_second_derivative_matches_the_analytic_laplacian(engine: SCRO.AbstractSCRO, axis: int) -> None:
+def test_a_separable_wave_second_derivative_matches_the_analytic_laplacian(harness: SCROHarness, axis: int) -> None:
     """d^2f/dx_i^2 = -k_i^2 f on every axis for a genuine 3-D separable wave."""
     n, dx = 64, 1.0 / 64
     k = (2.0, 3.0, 4.0)
     field = _separable_wave(n, dx, *k)
-    second = engine.compute_second_derivative(field, axis, dx)
+    second = harness.d2(field, axis, dx=dx)
     exact = -(k[axis] ** 2) * field
-    err = np.max(np.abs(_interior(second - exact)))
+    err = np.max(np.abs(interior_slice(second - exact)))
     # Only meaningful for a field that actually varies along the tested axis.
     assert err < 5e-3, f"axis {axis} second derivative error {err:.3e}"
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2])
-def test_the_second_derivative_converges_at_fourth_order_on_every_axis(engine: SCRO.AbstractSCRO, axis: int) -> None:
+def test_the_second_derivative_converges_at_fourth_order_on_every_axis(harness: SCROHarness, axis: int) -> None:
     """FD4 interior must show Q_R ~= 4 when the grid is refined, on any axis."""
     nx = 64
     k = 2.0 * np.pi
@@ -497,15 +498,15 @@ def test_the_second_derivative_converges_at_fourth_order_on_every_axis(engine: S
         shape: list[int] = [1, 1, 1]
         shape[axis] = n
         field = np.sin(k * (np.arange(n) * dx).reshape(shape)) * np.ones((n, n, n))
-        second = engine.compute_second_derivative(field, axis, dx)
-        err = np.max(np.abs(_interior(second + k * k * field)))
+        second = harness.d2(field, axis, dx=dx)
+        err = np.max(np.abs(interior_slice(second + k * k * field)))
         errors.append(max(err, 1e-300))
     order = math.log2(errors[0] / errors[1])
     assert 3.7 <= order <= 4.3, f"axis {axis}: interior order {order:.2f} (errors {errors})"
 
 
 @pytest.mark.parametrize("axis", [0, 1, 2])
-def test_the_second_derivative_converges_at_the_domain_edge_too(engine: SCRO.AbstractSCRO, axis: int) -> None:
+def test_the_second_derivative_converges_at_the_domain_edge_too(harness: SCROHarness, axis: int) -> None:
     """The edge planes are less accurate than the interior but still converge at ~4th order.
 
     This is a *measured* property of the shipped image, not an assumption: the low edge is
@@ -520,7 +521,7 @@ def test_the_second_derivative_converges_at_the_domain_edge_too(engine: SCRO.Abs
         shape: list[int] = [1, 1, 1]
         shape[axis] = n
         field = np.sin(k * (np.arange(n) * dx).reshape(shape)) * np.ones((n, n, n))
-        err = np.abs(engine.compute_second_derivative(field, axis, dx) + k * k * field)
+        err = np.abs(harness.d2(field, axis, dx=dx) + k * k * field)
         sel: list[int | slice] = [slice(None)] * 3
         sel[axis] = -1
         errors.append(max(float(np.max(err[tuple(sel)])), 1e-300))
@@ -528,41 +529,42 @@ def test_the_second_derivative_converges_at_the_domain_edge_too(engine: SCRO.Abs
     assert order > 3.0, f"axis {axis}: high-edge order {order:.2f} (errors {errors})"
 
 
-def test_a_flat_metric_has_vanishing_christoffel_symbols(engine: SCRO.AbstractSCRO) -> None:
-    assert np.max(np.abs(engine.christoffel_symbols(_flat3(16), 0.1))) < 1e-10
+def test_a_flat_metric_has_vanishing_christoffel_symbols(harness: SCROHarness) -> None:
+    assert np.max(np.abs(harness.active().christoffel_symbols(_flat3(16), 0.1))) < 1e-10
 
 
-def test_a_flat_metric_has_a_vanishing_ricci_tensor(engine: SCRO.AbstractSCRO) -> None:
-    assert np.max(np.abs(engine.ricci_tensor(_flat3(16), 0.1))) < 1e-8
+def test_a_flat_metric_has_a_vanishing_ricci_tensor(harness: SCROHarness) -> None:
+    assert np.max(np.abs(harness.ricci3(_flat3(16)))) < 1e-8
 
 
-def test_a_linearly_growing_metric_has_a_nonzero_ricci_tensor(engine: SCRO.AbstractSCRO) -> None:
+def test_a_linearly_growing_metric_has_a_nonzero_ricci_tensor(harness: SCROHarness) -> None:
     """A sanity floor: the residual must be able to detect real curvature."""
     n, dx = 16, 0.1
     gamma = _flat3(n).copy()
     gamma[0, 0] += 0.05 * _coordinate(n, dx) ** 2
-    assert np.max(np.abs(engine.ricci_tensor(gamma, dx))) > 1e-3
+    assert np.max(np.abs(harness.ricci3(gamma))) > 1e-3
 
 
-def test_the_covariant_divergence_vanishes_for_a_flat_constant_tensor(engine: SCRO.AbstractSCRO) -> None:
+def test_the_covariant_divergence_vanishes_for_a_flat_constant_tensor(harness: SCROHarness) -> None:
     tensor = np.zeros((3, 3, 16, 16, 16))
     tensor[0, 0] = 2.0
     tensor[1, 1] = -1.0
-    div = engine.covariant_divergence_mixed(tensor, _flat3(16), 0.1)
+    div = harness.active().covariant_divergence_mixed(tensor, _flat3(16), 0.1)
     assert np.max(np.abs(div)) < 1e-8
 
 
-def test_a_linear_lapse_has_a_vanishing_hessian(engine: SCRO.AbstractSCRO) -> None:
+def test_a_linear_lapse_has_a_vanishing_hessian(harness: SCROHarness) -> None:
     n, dx = 16, 0.1
     alpha = 1.0 + 0.5 * _coordinate(n, dx)
-    hess = engine.lapse_hessian(alpha, _flat3(n), dx)
-    assert np.max(np.abs(_interior(hess))) < 1e-8
+    hess = harness.active().lapse_hessian(alpha, _flat3(n), dx)
+    assert np.max(np.abs(interior_slice(hess))) < 1e-8
 
 
-def test_op_11_vanishes_on_a_flat_4d_grid(engine: SCRO.AbstractSCRO) -> None:
+def test_op_11_vanishes_on_a_flat_4d_grid(harness: SCROHarness) -> None:
     n, eta = 16, np.diag([-1.0, 1.0, 1.0, 1.0])
     g = np.broadcast_to(eta[:, :, None, None, None], (4, 4, n, n, n)).copy()
-    record = engine.swi_op_11_curvature_4d_residual(g, dx=0.1)
+    harness.use("StandardGridSCRO", dx=0.1)
+    record = harness.eval("OP_11", g=g)
     assert record.status == "PASS"
     assert np.max(np.abs(record.max_abs_residual)) < 1e-8
 
@@ -570,108 +572,140 @@ def test_op_11_vanishes_on_a_flat_4d_grid(engine: SCRO.AbstractSCRO) -> None:
 # ---- raw-field entrypoints (module-level in the harness) -------------------------------------
 
 
-def test_hamiltonian_from_fields_reduces_to_the_algebraic_constraint(engine: SCRO.AbstractSCRO) -> None:
+def test_hamiltonian_from_fields_reduces_to_the_algebraic_constraint(
+    harness: SCROHarness,
+) -> None:
     n, Z = 16, (16, 16, 16)
     K = np.zeros((3, 3, n, n, n))
     K[0, 0] = K[1, 1] = K[2, 2] = 0.5
-    rec = SCRO.evaluate_hamiltonian_from_fields(
-        engine, _flat3(n), K, rho_adm=np.zeros(Z), dx=0.1)
+    harness.use("StandardGridSCRO", dx=0.1)
+    rec = harness.from_fields("hamiltonian", gamma=_flat3(n), K=K, rho=np.zeros(Z))
     # R_3 = 0, K = 1.5, K_ij K^ij = 0.75  ->  H = 2.25 - 0.75 = 1.5
     assert rec.max_abs_residual == pytest.approx(1.5, abs=1e-7)
 
 
-def test_hamiltonian_from_fields_includes_the_matter_source(engine: SCRO.AbstractSCRO) -> None:
+def test_hamiltonian_from_fields_includes_the_matter_source(
+    harness: SCROHarness,
+) -> None:
     """The reported residual is |R_3 + K_tr^2 - K_ij K^ij - 16 pi rho|."""
     n, Z = 16, (16, 16, 16)
     K = np.zeros((3, 3, n, n, n))
     K[0, 0] = K[1, 1] = K[2, 2] = 0.5
-    vacuum = SCRO.evaluate_hamiltonian_from_fields(engine, _flat3(n), K, rho_adm=np.zeros(Z), dx=0.1)
-    sourced = SCRO.evaluate_hamiltonian_from_fields(engine, _flat3(n), K, rho_adm=np.ones(Z), dx=0.1)
+    harness.use("StandardGridSCRO", dx=0.1)
+    vacuum = harness.from_fields("hamiltonian", gamma=_flat3(n), K=K, rho=np.zeros(Z))
+    sourced = harness.from_fields("hamiltonian", gamma=_flat3(n), K=K, rho=np.ones(Z))
     # Flat metric gives R_3 = 0; K_tr = 1.5 and K_ij K^ij = 0.75, so the vacuum scalar is 1.5.
     assert vacuum.max_abs_residual == pytest.approx(1.5, abs=1e-9)
     # Adding rho = 1 shifts the scalar to 1.5 - 16 pi and the residual is its magnitude.
     assert sourced.max_abs_residual == pytest.approx(abs(1.5 - 16 * np.pi), rel=1e-9)
 
 
-def test_hamiltonian_matter_term_is_exactly_eight_pi_per_unit_density_from_a_nonzero_base(engine: SCRO.AbstractSCRO) -> None:
+def test_hamiltonian_matter_term_is_exactly_eight_pi_per_unit_density_from_a_nonzero_base(
+    harness: SCROHarness,
+) -> None:
     """Probe where the vacuum scalar dwarfs -16 pi rho, so |. | does not mask the sign."""
     Z = (16, 16, 16)
     zeros = np.zeros(Z)
     rho = np.full(Z, 0.25)  # constant density keeps the residual well clear of the |.| kink
     K_tr, K_con = 8.0, 8.0 * 8.0 / 3.0  # vacuum scalar 42.6667, well above 16 pi
-    vacuum = engine.swi_op_03_adm_hamiltonian_constraint(
-        zeros, np.full(Z, K_tr), np.full(Z, K_con), zeros).max_abs_residual
-    sourced = engine.swi_op_03_adm_hamiltonian_constraint(
-        zeros, np.full(Z, K_tr), np.full(Z, K_con), rho).max_abs_residual
+    harness.use("StandardGridSCRO", dx=0.1)
+    vacuum = harness.eval(
+        "OP_03", R3=zeros, K_tr=np.full(Z, K_tr), K_sq=np.full(Z, K_con), rho=zeros
+    ).max_abs_residual
+    sourced = harness.eval(
+        "OP_03", R3=zeros, K_tr=np.full(Z, K_tr), K_sq=np.full(Z, K_con), rho=rho
+    ).max_abs_residual
     assert vacuum == pytest.approx(8.0**2 - 8.0**2 / 3.0, rel=1e-9)
     assert sourced == pytest.approx((8.0**2 - 8.0**2 / 3.0) - 4 * np.pi, rel=1e-9)
 
 
-def test_momentum_from_fields_vanishes_for_a_flat_vacuum_slice(engine: SCRO.AbstractSCRO) -> None:
+def test_momentum_from_fields_vanishes_for_a_flat_vacuum_slice(
+    harness: SCROHarness,
+) -> None:
     n, Z = 16, (16, 16, 16)
-    rec = SCRO.evaluate_momentum_from_fields(
-        engine, _flat3(n), np.zeros((3, 3, n, n, n)), j_adm=np.zeros((3,) + Z), dx=0.1)
+    harness.use("StandardGridSCRO", dx=0.1)
+    rec = harness.from_fields(
+        "momentum", gamma=_flat3(n), K=np.zeros((3, 3, n, n, n)), j=np.zeros((3,) + Z)
+    )
     assert np.max(np.abs(rec.mean_abs_residual)) < 1e-7
     assert np.max(np.abs(rec.max_abs_residual)) < 1e-7
 
 
-def test_momentum_from_fields_is_linear_in_the_current(engine: SCRO.AbstractSCRO) -> None:
+def test_momentum_from_fields_is_linear_in_the_current(harness: SCROHarness) -> None:
     n, Z = 16, (16, 16, 16)
     K = np.zeros((3, 3, n, n, n))
     j1 = np.zeros((3,) + Z); j1[0] = 1.0
     j2 = j1 * 3.0
-    r1 = SCRO.evaluate_momentum_from_fields(engine, _flat3(n), K, j_adm=j1, dx=0.1)
-    r2 = SCRO.evaluate_momentum_from_fields(engine, _flat3(n), K, j_adm=j2, dx=0.1)
+    harness.use("StandardGridSCRO", dx=0.1)
+    r1 = harness.from_fields("momentum", gamma=_flat3(n), K=K, j=j1)
+    r2 = harness.from_fields("momentum", gamma=_flat3(n), K=K, j=j2)
     assert r2.max_abs_residual == pytest.approx(3.0 * r1.max_abs_residual, rel=1e-10)
     assert r1.max_abs_residual == pytest.approx(8 * np.pi, rel=1e-10)
 
 
-def test_klein_gordon_from_fields_vanishes_for_a_constant_field(engine: SCRO.AbstractSCRO) -> None:
+def test_klein_gordon_from_fields_vanishes_for_a_constant_field(
+    harness: SCROHarness,
+) -> None:
     n = 16
-    rec = SCRO.evaluate_klein_gordon_from_fields(
-        engine, np.zeros((n, n, n)), V_prime_phi=np.zeros((n, n, n)), gamma=_flat3(n), dx=0.1)
+    harness.use("StandardGridSCRO", dx=0.1)
+    rec = harness.from_fields(
+        "klein_gordon", phi=np.zeros((n, n, n)),
+        dV_phi=np.zeros((n, n, n)), gamma=_flat3(n),
+    )
     assert rec.max_abs_residual < 1e-8
 
 
-def test_klein_gordon_from_fields_reports_a_constant_potential_slope(engine: SCRO.AbstractSCRO) -> None:
+def test_klein_gordon_from_fields_reports_a_constant_potential_slope(
+    harness: SCROHarness,
+) -> None:
     n = 16
-    rec = SCRO.evaluate_klein_gordon_from_fields(
-        engine, np.zeros((n, n, n)), V_prime_phi=np.full((n, n, n), 0.75),
-        gamma=_flat3(n), dx=0.1)
+    harness.use("StandardGridSCRO", dx=0.1)
+    rec = harness.from_fields(
+        "klein_gordon", phi=np.zeros((n, n, n)),
+        dV_phi=np.full((n, n, n), 0.75), gamma=_flat3(n),
+    )
     assert rec.max_abs_residual == pytest.approx(0.75, abs=1e-8)
 
 
-def test_maxwell_plasma_boundary_from_fields_accepts_component_major_input(engine: SCRO.AbstractSCRO) -> None:
+def test_maxwell_plasma_boundary_from_fields_accepts_component_major_input(
+    harness: SCROHarness,
+) -> None:
     n = 8
     zero = np.zeros((3, n, n, n))
-    rec = SCRO.evaluate_maxwell_plasma_boundary_from_fields(engine, zero, zero, zero, dx=0.1)
+    harness.use("StandardGridSCRO", dx=0.1)
+    rec = harness.from_fields("maxwell_plasma_boundary", E=zero, B=zero, J=zero)
     assert rec.max_abs_residual == 0.0
 
 
-def test_adm_system_from_fields_returns_three_named_records(engine: SCRO.AbstractSCRO) -> None:
+def test_adm_system_from_fields_returns_three_named_records(
+    harness: SCROHarness,
+) -> None:
     n = 16
-    result = SCRO.evaluate_adm_system_from_fields(
-        engine, _flat3(n), np.zeros((3, 3, n, n, n)), np.ones((n, n, n)), dx=0.1)
+    harness.use("StandardGridSCRO", dx=0.1)
+    result = harness.from_fields(
+        "adm_system", gamma=_flat3(n), K=np.zeros((3, 3, n, n, n)), alpha=np.ones((n, n, n))
+    )
     assert set(result) == {"hamiltonian", "momentum", "extrinsic_evolution"}
     for key, rec in result.items():
         assert rec.operator_id.startswith("OP_"), key
 
 
-def test_the_raw_field_path_agrees_with_the_direct_operator_path(engine: SCRO.AbstractSCRO) -> None:
+def test_the_raw_field_path_agrees_with_the_direct_operator_path(harness: SCROHarness) -> None:
     """evaluate_hamiltonian_from_fields must reproduce a hand-built OP_03 call."""
     n, Z = 16, (16, 16, 16)
     gamma = _flat3(n)
     K = np.zeros((3, 3, n, n, n))
     K[0, 0] = K[1, 1] = K[2, 2] = 0.5
     gamma_inv = np.broadcast_to(np.eye(3)[:, :, None, None, None], gamma.shape)
-    R_3 = np.einsum("ij...,ij...->...", gamma_inv, engine.ricci_tensor(gamma, 0.1))
+    harness.use("StandardGridSCRO", dx=0.1)
+    R_3 = np.einsum("ij...,ij...->...", gamma_inv, harness.ricci3(gamma))
     K_trace = np.einsum("ij...,ij...->...", gamma_inv, K)
     # K_ij K^ij, not Tr(gamma^-1 K K): two inverse metrics are required. On this
     # flat gamma = delta the two happen to coincide, which is exactly why the
     # scalar-K case in test_engine_agreement uses gamma = 1.3^4 delta instead.
     K_contract = np.einsum("ij...,jk...,kl...,li...->...", gamma_inv, K, gamma_inv, K)
-    direct = engine.swi_op_03_adm_hamiltonian_constraint(R_3, K_trace, K_contract, np.zeros(Z))
-    from_fields = SCRO.evaluate_hamiltonian_from_fields(engine, gamma, K, rho_adm=np.zeros(Z), dx=0.1)
+    direct = harness.eval("OP_03", R3=R_3, K_tr=K_trace, K_sq=K_contract, rho=np.zeros(Z))
+    from_fields = harness.from_fields("hamiltonian", gamma=gamma, K=K, rho=np.zeros(Z))
     assert direct.max_abs_residual == pytest.approx(from_fields.max_abs_residual, rel=1e-12)
 
 
@@ -715,13 +749,15 @@ def test_results_are_bitwise_reproducible_across_engines(engine: SCRO.AbstractSC
     assert first == second
 
 
-def test_the_grid_spacing_is_reported_and_honoured(engine: SCRO.AbstractSCRO) -> None:
+def test_the_grid_spacing_is_reported_and_honoured(
+    engine: SCRO.AbstractSCRO, harness: SCROHarness
+) -> None:
     assert engine.get_grid_spacing() == pytest.approx(0.1)
     n = 8
     wave = np.broadcast_to(
         np.sin(2 * np.pi * np.arange(n) / n)[None, None, :], (n, n, n))
-    coarse = engine.compute_spatial_derivative(wave, 2, 0.1)
-    fine = engine.compute_spatial_derivative(wave, 2, 0.05)
+    coarse = harness.d1(wave, 2, dx=0.1)
+    fine = harness.d1(wave, 2, dx=0.05)
     # Halving dx must double the first derivative everywhere it is defined.
     ratio = coarse[4:-4, 4:-4, 4:-4] / fine[4:-4, 4:-4, 4:-4]
     assert np.allclose(ratio, 2.0, atol=1e-9)
@@ -766,12 +802,12 @@ def test_the_remaining_differential_hooks_are_all_exposed(engine: SCRO.AbstractS
     assert not missing, missing
 
 
-def test_a_laplacian_traces_the_diagonal_of_the_hessian(engine: SCRO.AbstractSCRO) -> None:
+def test_a_laplacian_traces_the_diagonal_of_the_hessian(harness: SCROHarness) -> None:
     """Second derivatives must be consistent between the scalar and tensor hooks."""
     n, dx = 16, 0.1
     coord = np.broadcast_to((np.arange(n) * dx)[None, None, :], (n, n, n))
     field = coord**2
-    second = engine.compute_second_derivative(field, 2, dx)
+    second = harness.d2(field, 2, dx=dx)
     for axis in (0, 1):
-        assert np.max(np.abs(_interior(engine.compute_second_derivative(field, axis, dx)))) < 1e-10
-    assert np.max(np.abs(_interior(second) - 2.0)) < 1e-10
+        assert np.max(np.abs(interior_slice(harness.d2(field, axis, dx=dx)))) < 1e-10
+    assert np.max(np.abs(interior_slice(second) - 2.0)) < 1e-10

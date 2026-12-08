@@ -611,7 +611,12 @@ def scro_flat_call(payload: Optional[Mapping[str, Any]] = None, **kwargs: Any) -
         elif op in _FIELD_SPECS:
             spec = _FIELD_SPECS[op]
             positional = [_pick(req, key) for key in spec.mandatory]
-            kwargs = {spec.harness_key(key): req.get(key) for key in spec.args[len(spec.mandatory):]}
+            kwargs: Dict[str, Any] = {}
+            for key in spec.optional:
+                name = spec.harness_key(key)
+                value = _pick(req, key, required=False)
+                if value is not None:
+                    kwargs.setdefault(name, value)
             if "dx" in kwargs:
                 kwargs["dx"] = op_dx
             rec = getattr(H, spec.method)(eng, *positional, **kwargs)
