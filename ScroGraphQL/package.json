@@ -1,0 +1,17 @@
+{
+  "name": "scro-graphql",
+  "version": "1.0.0",
+  "description": "SCRO GraphQL API \u2014 Flask + Strawberry on AWS Lambda (serverless-wsgi)",
+  "author": "jmullings",
+  "private": true,
+  "scripts": {
+    "serve": "serverless wsgi serve",
+    "package": "serverless package",
+    "deploy": "serverless deploy",
+    "logs": "serverless logs -f api -t"
+  },
+  "devDependencies": {
+    "serverless": "^4.0.0",
+    "serverless-wsgi": "^3.0.4"
+  }
+}
