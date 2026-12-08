@@ -124,12 +124,7 @@ def test_eq_safe_rms_is_algebraically_the_plain_rms() -> None:
 # eq:adm_kin / eq:adm_ext / eq:jacobian -- coupled ADM residuals
 # =====================================================================================
 
-def _icro():
-    from . import SCRO
-    return SCRO.StandardGridSCRO(dx=0.1, target_dim=9, emit_self_check_warnings=False)
-
-
-def test_eq_adm_kin_matches_op05_expression() -> None:
+def test_eq_adm_kin_matches_op05_expression(harness) -> None:
     """eq:adm_kin -- ``E^(gamma)_ij = (dt - L_beta) gamma_ij + 2 alpha K_ij``.
 
     The paper's algebra and the expression SCRO registers for OP_05 are compared as
@@ -143,11 +138,11 @@ def test_eq_adm_kin_matches_op05_expression() -> None:
     assert paper == dt_g - lie_g + 2 * alpha * K
 
     z = np.zeros((3, 3, 4, 4, 4))
-    record = _icro().swi_op_05_adm_kinematic_evolution(z, z, z, z)
+    record = harness.eval("OP_05", dt_gamma=z, lie_gamma=z, alpha=z, K=z)
     assert record.expression == "dt_gamma_ij - lie_beta_gamma_ij + 2 * alpha * K_ij"
 
 
-def test_eq_adm_ext_matches_op06_expression_and_is_linear_in_K() -> None:
+def test_eq_adm_ext_matches_op06_expression_and_is_linear_in_K(harness) -> None:
     """eq:adm_ext -- the extrinsic-curvature residual, and that SCRO's OP_06 agrees.
 
     The paper writes the matter term as ``S_ij - gamma_ij (S - rho)/2``; the ABI spells
@@ -161,15 +156,16 @@ def test_eq_adm_ext_matches_op06_expression_and_is_linear_in_K() -> None:
     assert sp.simplify(paper_matter + 8 * sp.pi * (S_ij - gamma_ij * (S - rho) / 2)) == 0
 
     z = np.zeros((3, 3, 4, 4, 4))
-    record = _icro().swi_op_06_adm_extrinsic_evolution(
-        z, z, z, z, z, z, z, z, z, z, z, z,
+    record = harness.eval(
+        "OP_06", dt_K=z, lie_K=z, DD_alpha=z, alpha=z, Ric3=z, K_sq=z,
+        K_tr=z, K=z, S=z, gamma=z, S_tr=z, rho=z,
     )
     assert "dt_K_ij - lie_beta_K_ij" in record.expression
     assert "D_cov_ij_alpha" in record.expression
     assert "8*pi*Matter" in record.expression
 
 
-def test_eq_jacobian_is_twice_alpha_identity() -> None:
+def test_eq_jacobian_is_twice_alpha_identity(harness) -> None:
     """eq:jacobian -- ``J_{gamma,K} = d E^(gamma) / dK = 2 alpha I_6``.
 
     Differentiated symbolically from eq:adm_kin, then confirmed against the ABI by
@@ -186,18 +182,17 @@ def test_eq_jacobian_is_twice_alpha_identity() -> None:
     jac = sp.Matrix(36, 36, lambda r, c: sp.diff(residual[r // 6, r % 6], K[c // 6, c % 6]))
     assert sp.simplify(jac - 2 * alpha * sp.eye(36)) == sp.zeros(36, 36)
 
-    icro = _icro()
     ext = np.zeros((3, 3, 4, 4, 4))
     base = np.zeros((3, 3, 4, 4, 4))
 
-    flat = icro.swi_op_coupled_adm_block_union(base, ext)
+    flat = harness.eval("OP_14", kin=base, ext=ext)
     assert flat.max_abs_residual == pytest.approx(0.0, abs=1e-10)
 
     # A constant kinematic block must produce a residual linear in the Jacobian's action.
     # OP_14 reports a Hilbert-Schmidt norm, so a constant 6-block v maps to sqrt(2)*v --
     # the proportionality (not the raw value) is what J_{gamma,K} = 2 alpha I predicts.
-    ref = icro.swi_op_coupled_adm_block_union(np.full((3, 3, 4, 4, 4), 1.0), ext)
-    half = icro.swi_op_coupled_adm_block_union(np.full((3, 3, 4, 4, 4), 0.5), ext)
+    ref = harness.eval("OP_14", kin=np.full((3, 3, 4, 4, 4), 1.0), ext=ext)
+    half = harness.eval("OP_14", kin=np.full((3, 3, 4, 4, 4), 0.5), ext=ext)
     assert ref.operator_id == "HSO_ADM_COUPLED"
     assert half.max_abs_residual == pytest.approx(0.5 * ref.max_abs_residual, rel=1e-12)
     assert ref.max_abs_residual == pytest.approx(math.sqrt(2.0), rel=1e-12)

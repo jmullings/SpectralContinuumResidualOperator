@@ -1,0 +1,297 @@
+{
+  "boundaries_covered": [
+    "one_sided",
+    "periodic"
+  ],
+  "boundaries_missing": [],
+  "calls": 999,
+  "certificate_sha256": "e3b2354787a4130fd2fcfe4a07b82a24a61320ca0ff19655e38265847fa53253",
+  "complete": true,
+  "generated_utc": "2026-12-08T12:49:53Z",
+  "operators_covered": [
+    "COMPUTE_SECOND_DERIVATIVE",
+    "COMPUTE_SPATIAL_DERIVATIVE",
+    "OP_01_EINSTEIN_FIELD",
+    "OP_02_TRACE_REVERSED_RICCI",
+    "OP_03_ADM_HAMILTONIAN_CONSTRAINT",
+    "OP_04_ADM_MOMENTUM_CONSTRAINT",
+    "OP_05_ADM_KINEMATIC_EVOLUTION",
+    "OP_06_ADM_EXTRINSIC_EVOLUTION",
+    "OP_07_STRESS_ENERGY_CONSERVATION",
+    "OP_08_Z4_AUXILIARY_CONSTRAINT",
+    "OP_09_MATTER_EULER_LAGRANGE",
+    "OP_10_BOUNDARY_LOCALIZED_RESIDUAL",
+    "OP_11_CURVATURE_4D_RESIDUAL",
+    "OP_COUPLED_ADM_BLOCK_UNION",
+    "RICCI_TENSOR"
+  ],
+  "operators_missing": [],
+  "per_operator": {
+    "COMPUTE_SECOND_DERIVATIVE": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 38,
+      "non_finite": 0,
+      "raw_ids": [
+        "compute_second_derivative"
+      ],
+      "schemes": [
+        "FD4"
+      ],
+      "statuses": [
+        "DERIVED"
+      ]
+    },
+    "COMPUTE_SPATIAL_DERIVATIVE": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 464,
+      "non_finite": 0,
+      "raw_ids": [
+        "compute_spatial_derivative"
+      ],
+      "schemes": [
+        "FD4"
+      ],
+      "statuses": [
+        "DERIVED"
+      ]
+    },
+    "OP_01_EINSTEIN_FIELD": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 60,
+      "non_finite": 0,
+      "raw_ids": [
+        "OP_01_EINSTEIN_FIELD"
+      ],
+      "schemes": [
+        "FD4"
+      ],
+      "statuses": [
+        "EVALUATED_ON_BACKGROUND",
+        "PASS"
+      ]
+    },
+    "OP_02_TRACE_REVERSED_RICCI": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 44,
+      "non_finite": 0,
+      "raw_ids": [
+        "OP_02_TRACE_REVERSED_RICCI"
+      ],
+      "schemes": [
+        "FD4"
+      ],
+      "statuses": [
+        "EVALUATED_ON_BACKGROUND",
+        "PASS"
+      ]
+    },
+    "OP_03_ADM_HAMILTONIAN_CONSTRAINT": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 65,
+      "non_finite": 0,
+      "raw_ids": [
+        "OP_03_ADM_HAMILTONIAN_CONSTRAINT"
+      ],
+      "schemes": [
+        "FD4",
+        "FD6",
+        "FFT"
+      ],
+      "statuses": [
+        "EVALUATED_ON_BACKGROUND",
+        "PASS"
+      ]
+    },
+    "OP_04_ADM_MOMENTUM_CONSTRAINT": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 16,
+      "non_finite": 0,
+      "raw_ids": [
+        "OP_04_ADM_MOMENTUM_CONSTRAINT"
+      ],
+      "schemes": [
+        "FD4",
+        "FD6",
+        "FFT"
+      ],
+      "statuses": [
+        "EVALUATED_ON_BACKGROUND",
+        "PASS"
+      ]
+    },
+    "OP_05_ADM_KINEMATIC_EVOLUTION": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 6,
+      "non_finite": 0,
+      "raw_ids": [
+        "OP_05_ADM_KINEMATIC_EVOLUTION"
+      ],
+      "schemes": [
+        "FD4"
+      ],
+      "statuses": [
+        "PASS"
+      ]
+    },
+    "OP_06_ADM_EXTRINSIC_EVOLUTION": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 2,
+      "non_finite": 0,
+      "raw_ids": [
+        "OP_06_ADM_EXTRINSIC_EVOLUTION"
+      ],
+      "schemes": [
+        "FD4"
+      ],
+      "statuses": [
+        "PASS"
+      ]
+    },
+    "OP_07_STRESS_ENERGY_CONSERVATION": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 14,
+      "non_finite": 0,
+      "raw_ids": [
+        "OP_07_STRESS_ENERGY_CONSERVATION"
+      ],
+      "schemes": [
+        "FD4",
+        "FD6",
+        "FFT"
+      ],
+      "statuses": [
+        "EVALUATED_ON_BACKGROUND",
+        "PASS"
+      ]
+    },
+    "OP_08_Z4_AUXILIARY_CONSTRAINT": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 18,
+      "non_finite": 0,
+      "raw_ids": [
+        "OP_08_Z4_AUXILIARY_CONSTRAINT"
+      ],
+      "schemes": [
+        "FD4"
+      ],
+      "statuses": [
+        "EVALUATED_ON_BACKGROUND",
+        "PASS"
+      ]
+    },
+    "OP_09_MATTER_EULER_LAGRANGE": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 18,
+      "non_finite": 0,
+      "raw_ids": [
+        "OP_09_MATTER_EULER_LAGRANGE"
+      ],
+      "schemes": [
+        "FD4"
+      ],
+      "statuses": [
+        "EVALUATED_ON_BACKGROUND",
+        "PASS"
+      ]
+    },
+    "OP_10_BOUNDARY_LOCALIZED_RESIDUAL": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 18,
+      "non_finite": 0,
+      "raw_ids": [
+        "OP_10_BOUNDARY_LOCALIZED_RESIDUAL"
+      ],
+      "schemes": [
+        "FD4"
+      ],
+      "statuses": [
+        "PASS"
+      ]
+    },
+    "OP_11_CURVATURE_4D_RESIDUAL": {
+      "boundaries": [
+        "one_sided",
+        "periodic"
+      ],
+      "calls": 138,
+      "non_finite": 4,
+      "raw_ids": [
+        "OP_11_CURVATURE_4D_RESIDUAL"
+      ],
+      "schemes": [
+        "FD4",
+        "FD6",
+        "FFT"
+      ],
+      "statuses": [
+        "EVALUATED_ON_BACKGROUND",
+        "PASS"
+      ]
+    },
+    "OP_COUPLED_ADM_BLOCK_UNION": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 28,
+      "non_finite": 0,
+      "raw_ids": [
+        "OP_14"
+      ],
+      "schemes": [
+        "FD4"
+      ],
+      "statuses": [
+        "PASS"
+      ]
+    },
+    "RICCI_TENSOR": {
+      "boundaries": [
+        "-"
+      ],
+      "calls": 70,
+      "non_finite": 0,
+      "raw_ids": [
+        "ricci_tensor"
+      ],
+      "schemes": [
+        "FD4",
+        "FD6",
+        "FFT"
+      ],
+      "statuses": [
+        "DERIVED"
+      ]
+    }
+  },
+  "schema": "scro-requirements-coverage/1",
+  "schemes_covered": [
+    "FD4",
+    "FD6",
+    "FFT"
+  ],
+  "schemes_missing": []
+}

@@ -889,7 +889,8 @@ _CERTIFICATE_MEMO = os.path.join(tempfile.gettempdir(), "scro_selftest_certifica
 _UNIT_SUITE = "harness_unit_tests"
 _SUITE_ORDER = ("historical_validation", "present_validation", "independent_validation",
                 "dahlberg_plasma_validation", "literature_crossvalidation",
-                "symbolic_equations", "einstein_validation", _UNIT_SUITE)
+                "symbolic_equations", "einstein_validation", "harness_discriminating",
+                _UNIT_SUITE)
 # Set in every child pytest process so a certificate built inside one suite cannot recurse into
 # building another certificate (``tests/test_harness_selftest.py`` lives in the unit suite).
 _SELFTEST_ENV = "SCRO_SELFTEST_CHILD"
@@ -1014,6 +1015,12 @@ def _run_pytest_suite(suite: str, modules: List[str], timeout: float) -> Dict[st
            "-p", "no:cacheprovider", *targets, *guard]
     env = dict(os.environ)
     env[_SELFTEST_ENV] = "1"
+    # Each suite subprocess dumps the RequirementLedger it observed; the certificate
+    # aggregates them so requirement coverage travels with the proof, not just the console.
+    req_fd, req_file = tempfile.mkstemp(prefix=f"scro_req_{suite}_", suffix=".json")
+    os.close(req_fd)
+    os.remove(req_file)
+    env["SCRO_REQUIREMENTS_OUT"] = req_file
     started = _dt.datetime.now(_dt.timezone.utc)
     try:
         done = subprocess.run(cmd, cwd=_HERE, capture_output=True, text=True, timeout=timeout,
@@ -1024,6 +1031,16 @@ def _run_pytest_suite(suite: str, modules: List[str], timeout: float) -> Dict[st
     except OSError as exc:
         returncode, stdout, stderr = -1, "", f"pytest unavailable: {exc}"
     finished = _dt.datetime.now(_dt.timezone.utc)
+
+    req_entries: List[Dict[str, Any]] = []
+    if os.path.exists(req_file):
+        try:
+            with open(req_file, "r", encoding="utf-8") as fh:
+                req_entries = list(json.load(fh).get("entries", []))
+        except (OSError, ValueError):
+            req_entries = []
+        finally:
+            os.remove(req_file)
 
     tail = [ln for ln in stdout.strip().splitlines() if ln.strip()]
     summary = tail[-1] if tail else ""
@@ -1043,11 +1060,32 @@ def _run_pytest_suite(suite: str, modules: List[str], timeout: float) -> Dict[st
         "summary": summary,
         "counts": counts,
         "reported": reported,
+        "requirement_entries": req_entries,
         "failed": returncode != 0 or counts.get("failed", 0) > 0 or counts.get("errors", 0) > 0
         or counts.get("xpassed", 0) > 0,
         "duration_s": round((finished - started).total_seconds(), 3),
         "stderr_tail": stderr.strip().splitlines()[-5:] if returncode != 0 and stderr.strip() else [],
     }
+
+
+def _aggregate_requirements(all_entries: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Merge the per-suite Requirement entries into one coverage report."""
+    from server.scro_harness_core import Requirement, RequirementLedger
+
+    ledger = RequirementLedger()
+    for e in all_entries:
+        ledger.record(Requirement(
+            op_id=str(e["op_id"]),
+            raw_op_id=str(e.get("raw_op_id") or e["op_id"]),
+            scheme=str(e["scheme"]),
+            boundary=str(e["boundary"]),
+            grid_shape=tuple(int(x) for x in e.get("grid_shape", ())),
+            hso_dim=e.get("hso_dim"),
+            status=str(e["status"]),
+            finite_ok=bool(e["finite_ok"]),
+            transport=str(e.get("transport") or "-"),
+        ))
+    return ledger.summary()
 
 
 def build_validation_certificate(timeout: float = 900.0) -> Dict[str, Any]:
@@ -1077,6 +1115,8 @@ def build_validation_certificate(timeout: float = 900.0) -> Dict[str, Any]:
         self_check = {"error": f"{type(exc).__name__}: {exc}"}
 
     reported = [entry for r in results for entry in r.pop("reported", [])]
+    req_entries = [entry for r in results for entry in r.pop("requirement_entries", [])]
+    req_coverage = _aggregate_requirements(req_entries)
 
     total = sum(r["counts"].get("passed", 0) for r in results)
     failed = sum(r["counts"].get("failed", 0) + r["counts"].get("errors", 0) for r in results)
@@ -1101,6 +1141,7 @@ def build_validation_certificate(timeout: float = 900.0) -> Dict[str, Any]:
         "suite_sources": _fingerprinted_sources(suites),
         "suites": results,
         "reported_tests": reported,
+        "requirements_coverage": req_coverage,
         "library_self_check": self_check,
         "platform": {"python": sys.version.split()[0], "machine": sys.platform},
     }
@@ -1249,8 +1290,79 @@ def _discard_certificate_memo() -> None:
         pass
 
 
+def diff_against_baseline(current: Dict[str, Any], baseline: Dict[str, Any],
+                          *, strict_artifacts: bool = False) -> Tuple[bool, List[str], List[str]]:
+    """Compare a newly built certificate against a frozen baseline certificate.
+
+    Returns ``(ok, regressions, notices)``.  ``regressions`` cause a non-zero exit.
+    """
+    regressions: List[str] = []
+    notices: List[str] = []
+
+    if not current.get("passed"):
+        regressions.append("current certificate records a failing run")
+    if current.get("abi", {}).get("version") != baseline.get("abi", {}).get("version"):
+        regressions.append(
+            f"ABI version changed: {baseline.get('abi', {}).get('version')} -> "
+            f"{current.get('abi', {}).get('version')}"
+        )
+
+    cur_syms = set(current.get("abi", {}).get("symbols", []))
+    base_syms = set(baseline.get("abi", {}).get("symbols", []))
+    if base_syms - cur_syms:
+        regressions.append(f"ABI symbols removed: {sorted(base_syms - cur_syms)}")
+    if cur_syms - base_syms:
+        notices.append(f"ABI symbols added: {sorted(cur_syms - base_syms)}")
+
+    base_suites = {s["suite"]: s for s in baseline.get("suites", [])}
+    cur_suites = {s["suite"]: s for s in current.get("suites", [])}
+    for name, b in base_suites.items():
+        c = cur_suites.get(name)
+        if c is None:
+            regressions.append(f"suite missing from current run: {name}")
+            continue
+        if c.get("failed"):
+            regressions.append(f"suite {name} failed ({c.get('summary')})")
+        b_pass = b.get("counts", {}).get("passed", 0)
+        c_pass = c.get("counts", {}).get("passed", 0)
+        if c_pass < b_pass:
+            regressions.append(f"suite {name} passed count dropped: {b_pass} -> {c_pass}")
+        elif c_pass > b_pass:
+            notices.append(f"suite {name} passed count increased: {b_pass} -> {c_pass}")
+
+    b_req = baseline.get("requirements_coverage") or {}
+    c_req = current.get("requirements_coverage") or {}
+    if b_req and c_req:
+        for axis in ("operators_covered", "schemes_covered", "boundaries_covered"):
+            dropped = set(b_req.get(axis, [])) - set(c_req.get(axis, []))
+            if dropped:
+                regressions.append(f"requirement coverage dropped {axis}: {sorted(dropped)}")
+        b_per = b_req.get("per_operator", {})
+        c_per = c_req.get("per_operator", {})
+        for op_id, b_slot in b_per.items():
+            c_slot = c_per.get(op_id)
+            if c_slot is None:
+                regressions.append(f"operator coverage disappeared: {op_id}")
+                continue
+            if c_slot.get("non_finite", 0) > b_slot.get("non_finite", 0):
+                regressions.append(
+                    f"{op_id} non_finite calls increased: "
+                    f"{b_slot.get('non_finite', 0)} -> {c_slot.get('non_finite', 0)}"
+                )
+
+    for art, b_sha in baseline.get("artifacts", {}).items():
+        c_sha = current.get("artifacts", {}).get(art)
+        if c_sha != b_sha:
+            msg = f"artifact SHA-256 changed for {art}: {str(b_sha)[:12]} -> {str(c_sha)[:12]}"
+            (regressions if strict_artifacts else notices).append(msg)
+
+    return not regressions, regressions, notices
+
+
 def run_self_test(out_path: Optional[str] = None, timeout: float = 900.0,
-                  verify_only: bool = False) -> int:
+                  verify_only: bool = False, emit_requirements_path: Optional[str] = None,
+                  baseline_path: Optional[str] = None,
+                  strict_artifacts: bool = False) -> int:
     """``--self-test`` entrypoint. Returns a process exit code."""
     print("=" * 115)
     print("SPECTRAL CONTINUUM RESIDUAL OPERATOR (SCRO) - VALIDATION SELF-TEST")
@@ -1298,8 +1410,37 @@ def run_self_test(out_path: Optional[str] = None, timeout: float = 900.0,
     target = out_path or os.path.join(_HERE, "cert.json")
     _write_certificate(cert, target)
     print(f"  Written          : {target} (previous certificate replaced)")
+
+    if emit_requirements_path:
+        req_payload = {
+            "schema": "scro-requirements-coverage/1",
+            "generated_utc": cert["generated_utc"],
+            "certificate_sha256": cert["certificate_sha256"],
+            **cert.get("requirements_coverage", {}),
+        }
+        _write_certificate(req_payload, emit_requirements_path)
+        print(f"  Requirements     : {emit_requirements_path}")
+
+    baseline_ok = True
+    if baseline_path:
+        if not os.path.exists(baseline_path):
+            print(f"  [x] baseline not found: {baseline_path}")
+            return 2
+        with open(baseline_path, "r", encoding="utf-8") as fh:
+            baseline_cert = json.load(fh)
+        baseline_ok, regressions, notices = diff_against_baseline(
+            cert, baseline_cert, strict_artifacts=strict_artifacts
+        )
+        for note in notices:
+            print(f"  [~] baseline notice: {note}")
+        for reg in regressions:
+            print(f"  [x] baseline regression: {reg}")
+        baseline_mark = "\u2713" if baseline_ok else "x"
+        print(f"  [{baseline_mark}] baseline diff vs {baseline_path}: "
+              f"{'OK' if baseline_ok else 'REGRESSION DETECTED'}")
+
     print("=" * 115)
-    return 0 if cert["passed"] else 1
+    return 0 if (cert["passed"] and baseline_ok) else 1
 
 
 def _cli() -> int:
@@ -1330,7 +1471,35 @@ def _cli() -> int:
             return 2
         out_path = argv[idx + 1]
         del argv[idx:idx + 2]
-    return run_self_test(out_path=out_path, verify_only=verify_only)
+
+    emit_requirements_path: Optional[str] = None
+    baseline_path: Optional[str] = None
+    strict_artifacts = False
+    if "--emit-requirements" in argv:
+        idx = argv.index("--emit-requirements")
+        if idx + 1 < len(argv) and not argv[idx + 1].startswith("--"):
+            emit_requirements_path = argv[idx + 1]
+            del argv[idx:idx + 2]
+        else:
+            emit_requirements_path = os.path.join(_HERE, "requirements_coverage.json")
+            del argv[idx]
+    if "--baseline" in argv:
+        idx = argv.index("--baseline")
+        if idx + 1 >= len(argv):
+            print("--baseline requires a path", file=sys.stderr)
+            return 2
+        baseline_path = argv[idx + 1]
+        del argv[idx:idx + 2]
+    if "--strict-artifacts" in argv:
+        argv.remove("--strict-artifacts")
+        strict_artifacts = True
+    return run_self_test(
+        out_path=out_path,
+        verify_only=verify_only,
+        emit_requirements_path=emit_requirements_path,
+        baseline_path=baseline_path,
+        strict_artifacts=strict_artifacts,
+    )
 
 
 _AuditStatus = Literal["PASS", "XFAIL", "NOTE", "FAIL"]

@@ -1,7 +1,7 @@
 """Session-scoped fixtures for the SCRO binary validation suites.
 
 ``session_harness`` / ``harness`` are the preferred front door:
-``scro_validation.harness.SCROHarness`` wraps the SUT (``scro_harness`` ->
+``server.scro_harness_core.SCROHarness`` wraps the SUT (``scro_harness`` ->
 ``libscro.dylib``) and records every call into a ``RequirementLedger``.
 
 ``lib`` and ``engine`` are retained as thin derived fixtures so the suites that
@@ -10,13 +10,16 @@ have not migrated yet keep working unchanged while migration proceeds.
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 
 import pytest
 
 from . import SCRO, library
-from .harness import SCROHarness
 
+from server.scro_harness_core import (
+    SCROHarness,
+)
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(
@@ -27,11 +30,9 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Transport used by SCROHarness: direct API, flat dict, or both (asserts parity).",
     )
 
-
 @pytest.fixture(scope="session")
 def lib() -> ctypes.CDLL:
     return library()
-
 
 @pytest.fixture(scope="session")
 def session_harness(pytestconfig: pytest.Config) -> SCROHarness:
@@ -41,8 +42,38 @@ def session_harness(pytestconfig: pytest.Config) -> SCROHarness:
     try:
         yield harness
     finally:
+        _emit_requirements(harness)
         harness.close()
 
+
+def _emit_requirements(harness: SCROHarness) -> None:
+    """Dump the ledger when ``SCRO_REQUIREMENTS_OUT`` asks for machine-readable output."""
+    req_out = os.environ.get("SCRO_REQUIREMENTS_OUT")
+    if not req_out or not len(harness.ledger):
+        return
+    payload = {
+        "summary": harness.requirements_summary(),
+        "entries": [
+            {
+                "op_id": e.op_id,
+                "raw_op_id": e.raw_op_id,
+                "scheme": e.scheme,
+                "boundary": e.boundary,
+                "grid_shape": list(e.grid_shape),
+                "hso_dim": e.hso_dim,
+                "status": e.status,
+                "finite_ok": e.finite_ok,
+                "transport": e.transport,
+            }
+            for e in harness.ledger.entries
+        ],
+    }
+    parent = os.path.dirname(os.path.abspath(req_out))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    with open(req_out, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, indent=2, sort_keys=True)
+        fh.write("\n")
 
 @pytest.fixture()
 def harness(pytestconfig: pytest.Config, session_harness: SCROHarness) -> SCROHarness:
@@ -55,11 +86,9 @@ def harness(pytestconfig: pytest.Config, session_harness: SCROHarness) -> SCROHa
             session_harness.ledger.record(entry)
         h.close()
 
-
 @pytest.fixture()
 def engine() -> SCRO.AbstractSCRO:
     return SCRO.StandardGridSCRO(dx=0.1, target_dim=9)
-
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config) -> None:
     """Echo requirement coverage once, so a gap cannot pass unnoticed."""

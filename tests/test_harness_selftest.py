@@ -89,6 +89,7 @@ def test_every_shipped_suite_is_discovered(harness):
         "literature_crossvalidation",
         "symbolic_equations",
         "einstein_validation",
+        "harness_discriminating",
         "harness_unit_tests",
     }
     assert all(suites.values())
@@ -162,10 +163,27 @@ def test_certificate_has_the_documented_top_level_keys(certificate):
         "suite_sources",
         "suites",
         "reported_tests",
+        "requirements_coverage",
         "library_self_check",
         "platform",
         "certificate_sha256",
     }
+
+
+def test_baseline_diff_detects_dropped_operator_and_suite_regression(harness, certificate):
+    diff = getattr(harness, "diff_against_baseline", None) or _load_harness().diff_against_baseline
+    cur = json.loads(json.dumps(certificate))
+    ok, regressions, _ = diff(cur, certificate)
+    assert ok and regressions == []
+
+    broken = json.loads(json.dumps(certificate))
+    broken["suites"][0]["counts"]["passed"] -= 1
+    if broken.get("requirements_coverage", {}).get("operators_covered"):
+        broken["requirements_coverage"]["operators_covered"].pop()
+    ok2, regressions2, _ = diff(broken, certificate)
+    assert not ok2
+    assert any("passed count dropped" in r for r in regressions2)
+    assert any("requirement coverage dropped" in r for r in regressions2)
 
 
 def test_certificate_records_the_frozen_schema_name(certificate):
@@ -244,6 +262,7 @@ def test_certificate_reports_every_passing_suite_in_order(certificate):
         "literature_crossvalidation",
         "symbolic_equations",
         "einstein_validation",
+        "harness_discriminating",
         "harness_unit_tests",
     ]
     for suite in suites:

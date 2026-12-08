@@ -27,25 +27,23 @@ import math
 import numpy as np
 import pytest
 
-from .harness import SCROHarness
+from server.scro_harness_core import (
+    SCROHarness,
+)
 
 K_Z = 2.0 * math.pi
 
-
 # Trim the four-point FD halo from every spatial axis; tensor axes are untouched.
 interior = (Ellipsis, slice(4, -4), slice(4, -4), slice(4, -4))
-
 
 def _use(harness: SCROHarness, n: int, length: float = 1.0):
     """Select the FD4 engine on an ``n^3`` lattice of extent ``length``."""
     return harness.use("StandardGridSCRO", dx=length / n)
 
-
 def _grid(n: int) -> np.ndarray:
     """Broadcast the ``z`` coordinate on an ``(n, n, n)`` half-open lattice."""
     x = np.linspace(0.0, 1.0, n, endpoint=False)
     return np.broadcast_to(x[None, None, :], (n, n, n))
-
 
 def _metric_1d(n: int, g00: np.ndarray, g11: np.ndarray) -> np.ndarray:
     g = np.zeros((3, 3, n, n, n))
@@ -53,9 +51,6 @@ def _metric_1d(n: int, g00: np.ndarray, g11: np.ndarray) -> np.ndarray:
     g[1, 1] = g11
     g[2, 2] = 1.0
     return g
-
-
-
 
 # =====================================================================================
 # BABIUC -- shifted gauge wave
@@ -96,7 +91,6 @@ def test_babiuc_gauge_wave_residual_is_grid_converged_and_quadratic(harness: SCR
         f"gauge-wave residual is not quadratic in A: R/A^2 = {scaled[0]:.6e} then {scaled[1]:.6e}"
     )
 
-
 def test_babiuc_flat_slice_has_no_constraint_violation(harness: SCROHarness) -> None:
     """Reverse direction: with A = 0 the slice is flat and the residual must be exactly 0.
 
@@ -107,7 +101,6 @@ def test_babiuc_flat_slice_has_no_constraint_violation(harness: SCROHarness) -> 
     ones = np.ones((32, 32, 32))
     flat = _metric_1d(32, ones, ones)
     assert float(np.abs(harness.ricci_scalar3(flat)[interior]).max()) == pytest.approx(0.0, abs=1e-12)
-
 
 # =====================================================================================
 # TEUKOLSKY -- quadratic Isaacson leakage
@@ -142,7 +135,6 @@ def test_teukolsky_isaacson_leakage_is_quadratic_in_amplitude(harness: SCROHarne
         assert float(scaled.min()) == pytest.approx(-2.0, abs=5e-3)
         assert float(scaled.max()) == pytest.approx(1.5, abs=5e-3)
 
-
 def test_teukolsky_leakage_has_no_linear_contamination(harness: SCROHarness) -> None:
     """Reverse direction: the linear term must be absent, not merely small.
 
@@ -163,7 +155,6 @@ def test_teukolsky_leakage_has_no_linear_contamination(harness: SCROHarness) -> 
         f"leakage is not purely quadratic: R/A^2 = {normalised[0]:.6f} then {normalised[1]:.6f}"
     )
 
-
 # =====================================================================================
 # BONA -- Z4 constraint damping
 # =====================================================================================
@@ -173,7 +164,6 @@ def test_bona_z4_constraint_vanishes_on_a_clean_slice(harness: SCROHarness) -> N
     icro = _use(harness, 16)
     zero = np.zeros((4, 16, 16, 16))
     assert harness.eval("OP_08", Z4=zero).max_abs_residual == pytest.approx(0.0)
-
 
 def test_bona_z4_kappa_channels_are_orthogonal_and_linear(harness: SCROHarness) -> None:
     """Reverse direction: the kappa_1 (theta) and kappa_2 (Z_i) sectors must not mix.
@@ -201,7 +191,6 @@ def test_bona_z4_kappa_channels_are_orthogonal_and_linear(harness: SCROHarness) 
     assert harness.eval("OP_08", Z4=-temporal_only).max_abs_residual == pytest.approx(r_t)
     assert harness.eval("OP_08", Z4=2.0 * temporal_only).max_abs_residual == pytest.approx(2.0 * r_t)
 
-
 # =====================================================================================
 # TOV -- Oppenheimer-Volkoff integration and the c_s^2 relation
 # =====================================================================================
@@ -214,7 +203,6 @@ def _rk4_tov(rhs, r: float, m: float, p: float, dr: float) -> tuple[float, float
     m += dr / 6 * (a[0] + 2 * b[0] + 2 * c[0] + d[0])
     p += dr / 6 * (a[1] + 2 * b[1] + 2 * c[1] + d[1])
     return r + dr, m, p
-
 
 def _tov_uniform(dr: float = 1e-5, eps0: float = 1.0, pc: float = 0.3) -> tuple[float, float]:
     """RK4 integration of the TOV equations for an incompressible star."""
@@ -233,7 +221,6 @@ def _tov_uniform(dr: float = 1e-5, eps0: float = 1.0, pc: float = 0.3) -> tuple[
         r, m, p = _rk4_tov(rhs, r, m, p, dr)
     return r, m
 
-
 def test_tov_uniform_star_satisfies_buchdahl_relation() -> None:
     """Forward direction: an RK4 TOV solution must obey the exact Buchdahl identity.
 
@@ -251,7 +238,6 @@ def test_tov_uniform_star_satisfies_buchdahl_relation() -> None:
         f"Buchdahl relation violated: integrated p_c/eps = {recovered:.6f}"
     )
 
-
 def test_tov_central_pressure_raises_compactness() -> None:
     """Reverse direction: ``p_c`` must move the compactness monotonically upward."""
     previous = 0.0
@@ -260,7 +246,6 @@ def test_tov_central_pressure_raises_compactness() -> None:
         compactness = 2.0 * mass / radius
         assert compactness > previous, f"compactness did not grow at p_c={pc}"
         previous = compactness
-
 
 def _tov_polytrope(cs2: float, gamma: float = 2.0, dr: float = 1e-3) -> tuple[float, float]:
     """TOV for a polytrope ``p = K rho^gamma`` with ``c_s^2 = gamma p / rho`` at the core."""
@@ -280,7 +265,6 @@ def _tov_polytrope(cs2: float, gamma: float = 2.0, dr: float = 1e-3) -> tuple[fl
         r, m, p = _rk4_tov(rhs, r, m, p, dr)
     return r, m
 
-
 def test_tov_sound_speed_controls_the_relativistic_correction() -> None:
     """Reverse direction: as ``c_s^2 -> 0`` the star must become Newtonian, ``M/R -> 0``.
 
@@ -296,7 +280,6 @@ def test_tov_sound_speed_controls_the_relativistic_correction() -> None:
     assert compactness[1e-3] < compactness[1e-2] < compactness[0.1], compactness
     assert compactness[1e-3] < 0.01, f"c_s^2=1e-3 is not Newtonian: 2M/R = {compactness[1e-3]:.4g}"
     assert compactness[0.1] > 5.0 * compactness[1e-3]
-
 
 # =====================================================================================
 # DAHLBERG -- plasma, unforced envelope div B and C-infinity forcing
@@ -337,7 +320,6 @@ def test_dahlberg_dispersion_relation_is_exact(harness: SCROHarness) -> None:
             f"n={n}: omega^2 = {lhs!r} but omega_p^2 + c^2 k^2 = {rhs!r}"
         )
 
-
 def test_dahlberg_dispersion_rejects_a_wrong_plasma_frequency() -> None:
     """Reverse direction: the relation must discriminate, so a wrong ``omega_p`` breaks it.
 
@@ -350,7 +332,6 @@ def test_dahlberg_dispersion_rejects_a_wrong_plasma_frequency() -> None:
     omega_exact = math.sqrt(omega_p ** 2 + c_light ** 2 * K_Z ** 2)
     wrong = math.sqrt((1.1 * omega_p) ** 2 + c_light ** 2 * K_Z ** 2)
     assert abs(wrong - omega_exact) / omega_exact > 1e-3
-
 
 def test_dahlberg_unforced_envelope_has_zero_divergence_adm_and_boundary(harness: SCROHarness) -> None:
     """Forward direction: an unforced envelope must carry no magnetic monopoles.
@@ -377,7 +358,6 @@ def test_dahlberg_unforced_envelope_has_zero_divergence_adm_and_boundary(harness
              + harness.d1(E[2], 2, dx=dx))
     assert float(np.abs(div_B[interior]).max()) == pytest.approx(0.0, abs=1e-10)
     assert float(np.abs(div_E[interior]).max()) == pytest.approx(0.0, abs=1e-10)
-
 
 def test_dahlberg_c_infinity_manufactured_forcing_is_recovered(harness: SCROHarness) -> None:
     """Reverse direction: a C-infinity source must be reproduced, not smoothed away.
@@ -409,7 +389,6 @@ def test_dahlberg_c_infinity_manufactured_forcing_is_recovered(harness: SCROHarn
         "C-infinity manufactured divergence was not recovered"
     )
 
-
 # =====================================================================================
 # PRETORIUS -- Hamiltonian convergence rate Q_R
 # =====================================================================================
@@ -423,7 +402,6 @@ def _hamiltonian_peak(harness: SCROHarness, amplitude: float, n: int) -> float:
     K = np.zeros((3, 3, n, n, n))
     record = harness.from_fields("hamiltonian", gamma=gamma, K=K)
     return float(np.abs(record.max_abs_residual))
-
 
 def test_pretorius_hamiltonian_convergence_rate_is_stencil_order(harness: SCROHarness) -> None:
     """Pretorius: the Hamiltonian residual convergence order Q_R must equal the stencil order.
@@ -439,7 +417,6 @@ def test_pretorius_hamiltonian_convergence_rate_is_stencil_order(harness: SCROHa
     assert drift < 1e-3, (
         f"Hamiltonian residual not resolved: {coarsen!r} at n=32 vs {fine!r} at n=64"
     )
-
 
 def test_pretorius_hamiltonian_rate_rejects_a_wrong_amplitude_scaling(harness: SCROHarness) -> None:
     """Reverse direction: ``Q_R`` is only meaningful if the residual tracks the true law.
@@ -463,7 +440,6 @@ def test_pretorius_hamiltonian_rate_rejects_a_wrong_amplitude_scaling(harness: S
         assert not abs(wrong / exact_peak - 1.0) < 1e-2, (
             f"a O(A^{wrong_power:g}) model was accepted for a quadratic residual"
         )
-
 
 def test_pretorius_zeta_p_exponent_requires_a_scalar_curvature_channel(harness: SCROHarness) -> None:
     """NOTE: the ``zeta_p`` exponent is not observable through this ABI.

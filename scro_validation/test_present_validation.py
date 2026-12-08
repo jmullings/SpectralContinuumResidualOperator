@@ -20,16 +20,17 @@ import numpy as np
 import pytest
 
 from . import SCRO, flat_metric, symmetric3, symmetric4
-from ._utils import pretorius_q
-from .harness import SCROHarness
+
+from server.scro_harness_core import (
+    SCROHarness,
+    pretorius_q,
+)
 
 Z = (2, 2, 2)
-
 
 def compare(harness: SCROHarness, a: str, b: str) -> dict:
     """Latent-state comparison on the active engine (not an operator code)."""
     return harness.active().compare_latent_states(a, b)
-
 
 # ==============================================================================================
 # 1. The paper operator set is present and callable
@@ -50,22 +51,18 @@ PAPER_OPERATORS = [
     "evaluate_plasma_boundary_sheath_consistency",
 ]
 
-
 @pytest.mark.parametrize("name", PAPER_OPERATORS)
 def test_paper_operator_is_available(name: str) -> None:
     assert callable(getattr(SCRO, name, None)), f"{name} missing"
-
 
 @pytest.mark.parametrize("factory", ["StandardGridSCRO", "HighOrderFD6SCRO", "FourierSpectralSCRO"])
 def test_every_reconstruction_scheme_is_constructible(harness: SCROHarness, factory: str) -> None:
     eng = getattr(SCRO, factory)(dx=0.1, target_dim=9)
     assert eng.get_grid_spacing() == pytest.approx(0.1)
 
-
 # ==============================================================================================
 # 2. Analytic-profile reproduction (the paper's core claim)
 # ==============================================================================================
-
 
 @pytest.mark.xfail(
     strict=True,
@@ -89,9 +86,8 @@ def test_teukolsky_wave_residual_vanishes_for_a_source_free_tt_wave(harness: SCR
     # Box(h) for this profile is nonzero, so a true spin-2 operator would report it;
     # the scalar alias instead sees a scalar field and returns a different magnitude.
     box_h = -(k * k) * h_plus[0, 0]
-    rec = harness.eval("OP_09", box_phi=box_h[0, 0], dV_phi=np.zeros((n, n, n)))
+    rec = harness.eval("OP_09", box_phi=box_h, dV_phi=np.zeros((n, n, n)))
     assert rec.max_abs_residual == pytest.approx(0.0, abs=1e-12)
-
 
 def test_teukolsky_wave_residual_recovers_the_source_amplitude(harness: SCROHarness) -> None:
     """OP_09 is Box(h) + V'(phi); with Box h = -16*pi and V' = 1 the magnitude is 16*pi + 1."""
@@ -100,14 +96,12 @@ def test_teukolsky_wave_residual_recovers_the_source_amplitude(harness: SCROHarn
     rec = harness.eval("OP_09", box_phi=box_h, dV_phi=np.ones((n, n, n)))
     assert rec.max_abs_residual == pytest.approx(16.0 * np.pi + 1.0, rel=1e-9)
 
-
 def test_schwarzschild_static_slice_is_admissible(harness: SCROHarness) -> None:
     """A static Schwarzschild slice has zero extrinsic curvature, so OP_03 sees only R_3 - 16pi rho."""
     n = 8
     R3 = np.zeros((n, n, n))
     rec = harness.from_fields("evaluate_schwarzschild_static_slice", R3=R3, M_source=1.0)
     assert math.isfinite(rec.max_abs_residual)
-
 
 @pytest.mark.xfail(
     strict=True,
@@ -129,7 +123,6 @@ def test_schwarzschild_static_slice_responds_to_the_mass_parameter(harness: SCRO
     assert rec_light.max_abs_residual > 0.0
     assert rec_heavy.max_abs_residual == pytest.approx(2.0 * rec_light.max_abs_residual)
 
-
 def test_flrw_trace_reversed_evolution_vanishes_on_solution(harness: SCROHarness) -> None:
     T, T_tr = symmetric4(Z, seed=7)
     g = np.zeros((4, 4) + Z)
@@ -139,16 +132,13 @@ def test_flrw_trace_reversed_evolution_vanishes_on_solution(harness: SCROHarness
     rec = harness.eval("OP_02", Ric=R, T=T, g=g, T_tr=T_tr)
     assert rec.max_abs_residual < 1e-12
 
-
 # ==============================================================================================
 # 3. Z4 damping must not disturb the physical ADM constraints
 # ==============================================================================================
 
-
 def test_z4_auxiliary_constraint_vanishes_when_z_is_zero(harness: SCROHarness) -> None:
     rec = harness.eval("OP_08", Z4=np.zeros((4,) + Z))
     assert rec.max_abs_residual == 0.0
-
 
 def test_z4_damping_preserves_a_satisfied_hamiltonian_constraint(harness: SCROHarness) -> None:
     """As Z_mu -> 0 the physical H must stay zero (Alic/Bona/Rezzolla cross-audit)."""
@@ -158,33 +148,27 @@ def test_z4_damping_preserves_a_satisfied_hamiltonian_constraint(harness: SCROHa
     after = harness.eval("OP_03", R3=z, K_tr=z, K_sq=z, rho=z).max_abs_residual
     assert before == after == 0.0
 
-
 def test_z4_residual_scales_with_the_damping_vector(harness: SCROHarness) -> None:
     q = np.zeros((4,) + Z)
     q[1] = 0.5
     rec = harness.eval("OP_08", Z4=q)
     assert rec.max_abs_residual == pytest.approx(0.5)
 
-
 # ==============================================================================================
 # 4. Matter sector: Klein-Gordon and Maxwell-plasma
 # ==============================================================================================
-
 
 def test_klein_gordon_flat_space_massless_field_is_free(harness: SCROHarness) -> None:
     rec = harness.eval("OP_09", box_phi=np.zeros(Z), dV_phi=np.zeros(Z))
     assert rec.max_abs_residual == 0.0
 
-
 def test_klein_gordon_responds_to_the_potential_gradient(harness: SCROHarness) -> None:
     rec = harness.eval("OP_09", box_phi=np.zeros(Z), dV_phi=np.full(Z, 2.0))
     assert rec.max_abs_residual == pytest.approx(2.0)
 
-
 def test_maxwell_plasma_divergence_vanishes_on_solenoidal_field(harness: SCROHarness) -> None:
     rec = harness.from_fields("evaluate_maxwell_plasma_stress_divergence", div_T=np.zeros((3,) + Z))
     assert rec.max_abs_residual == 0.0
-
 
 def test_plasma_boundary_sheath_isolates_the_boundary(harness: SCROHarness) -> None:
     n = 6
@@ -197,23 +181,18 @@ def test_plasma_boundary_sheath_isolates_the_boundary(harness: SCROHarness) -> N
         "OP_10", gate=np.zeros((n, n, n)), inner=residual
     ).max_abs_residual == 0.0
 
-
 # ==============================================================================================
 # 5. The Pretorius convergence factor Q_R
 # ==============================================================================================
 
-
 def test_pretorius_factor_reports_the_design_order_for_a_second_order_scheme() -> None:
     assert pretorius_q(0.25, 1.0) == pytest.approx(2.0)
-
 
 def test_pretorius_factor_is_zero_for_a_residual_independent_of_h() -> None:
     assert pretorius_q(3.0, 3.0) == pytest.approx(0.0)
 
-
 def test_pretorius_factor_is_positive_when_the_residual_shrinks_with_refinement() -> None:
     assert pretorius_q(0.25, 1.0) > 0.0
-
 
 def test_pretorius_factor_tracks_the_measured_stencil_order(harness: SCROHarness) -> None:
     """Refining a smooth profile must shrink the OP_03 residual at a measurable rate."""
@@ -231,11 +210,9 @@ def test_pretorius_factor_tracks_the_measured_stencil_order(harness: SCROHarness
     # Measured design order of OP_03 on the shipped image is 2 (Q_R ~= 1.998 at n=16->32).
     assert 1.7 <= q <= 2.3, f"expected Q_R ~= 2, measured {q:.3f} (errors {errors})"
 
-
 # ==============================================================================================
 # 6. The coupled ADM block union
 # ==============================================================================================
-
 
 def test_coupled_block_union_dominates_each_constituent_sector(harness: SCROHarness) -> None:
     small = np.full((3, 3) + Z, 0.25)
@@ -244,14 +221,12 @@ def test_coupled_block_union_dominates_each_constituent_sector(harness: SCROHarn
     # sqrt(2) * block RMS over the stacked 18-component block reduces to sqrt(2) * max(|a|,|b|).
     assert rec.max_abs_residual == pytest.approx(math.sqrt(2.0) * 0.75)
 
-
 def test_coupled_block_union_scales_linearly_with_both_sectors(harness: SCROHarness) -> None:
     for a, b in ((1.0, 0.0), (0.0, 2.0), (3.0, 4.0), (-1.0, 1.0)):
         rec = harness.eval(
             "OP_14", kin=np.full((3, 3) + Z, a), ext=np.full((3, 3) + Z, b)
         )
         assert rec.max_abs_residual == pytest.approx(math.sqrt(2.0) * max(abs(a), abs(b)))
-
 
 def test_coupled_block_union_vanishes_only_when_both_are_satisfied(harness: SCROHarness) -> None:
     z = np.zeros((3, 3) + Z)
@@ -261,7 +236,6 @@ def test_coupled_block_union_vanishes_only_when_both_are_satisfied(harness: SCRO
     assert harness.eval("OP_14", kin=z, ext=one).max_abs_residual > 0.0
     assert harness.eval("OP_14", kin=one, ext=z).max_abs_residual > 0.0
 
-
 def test_adm_system_from_fields_runs_end_to_end(harness: SCROHarness) -> None:
     shape = (4, 4, 4)
     report = harness.from_fields(
@@ -270,11 +244,9 @@ def test_adm_system_from_fields_runs_end_to_end(harness: SCROHarness) -> None:
     assert report["hamiltonian"].max_abs_residual < 1e-9
     assert report["momentum"].max_abs_residual < 1e-9
 
-
 # ==============================================================================================
 # 7. Reconstruction-scheme independence
 # ==============================================================================================
-
 
 @pytest.mark.parametrize("factory", ["StandardGridSCRO", "HighOrderFD6SCRO", "FourierSpectralSCRO"])
 def test_all_schemes_agree_on_a_flat_vacuum(harness: SCROHarness, factory: str) -> None:
@@ -290,19 +262,16 @@ def test_all_schemes_agree_on_a_flat_vacuum(harness: SCROHarness, factory: str) 
     )
     assert rec.max_abs_residual < 1e-9
 
-
 # ==============================================================================================
 # 8. Latent-metric axiom scope (main.tex \S3): D_B is a pseudometric overall,
 #    but a genuine metric on the linear operators OP_01--OP_08.
 # ==============================================================================================
-
 
 def _einstein_token(harness: SCROHarness, amplitude: float) -> str:
     """Latent token for OP_01 on a pure-amp field, used to probe latent separation."""
     ricci = np.zeros((3, 3, 8, 8, 8))
     ricci[0, 0] = amplitude
     return harness.eval("OP_01", G=ricci, T=np.zeros((3, 3, 8, 8, 8))).latent_operator_token
-
 
 def test_latent_distance_is_symmetric_and_self_identical(harness: SCROHarness) -> None:
     a, b = _einstein_token(harness, 1.0), _einstein_token(harness, 2.0)
@@ -313,7 +282,6 @@ def test_latent_distance_is_symmetric_and_self_identical(harness: SCROHarness) -
     assert compare(harness, a, a)["bures_distance"] == pytest.approx(0.0)
     assert compare(harness, a, a)["uhlmann_fidelity"] == pytest.approx(1.0)
 
-
 def test_latent_distance_separates_distinct_linear_residuals(harness: SCROHarness) -> None:
     """Separation holds on OP_01: distinct residuals give a strictly positive distance."""
     z = np.zeros((3, 3, 8, 8, 8))
@@ -321,12 +289,10 @@ def test_latent_distance_separates_distinct_linear_residuals(harness: SCROHarnes
     nonzero = _einstein_token(harness, 1.0)
     assert compare(harness, zero, nonzero)["bures_distance"] > 0.0
 
-
 def test_latent_geometry_is_scale_invariant_on_linear_operators(harness: SCROHarness) -> None:
     """OP_01 scales physical norms by lambda while leaving latent geometry untouched."""
     a, scaled = _einstein_token(harness, 1.0), _einstein_token(harness, 100.0)
     assert compare(harness, a, scaled)["bures_distance"] == pytest.approx(0.0)
-
 
 def test_scalar_operator_collapses_latent_space(harness: SCROHarness) -> None:
     """ICRO-4: OP_09's one-dimensional latent state makes D_B identically zero between scalars."""

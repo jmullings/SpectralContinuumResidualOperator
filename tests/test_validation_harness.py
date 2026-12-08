@@ -1,4 +1,4 @@
-"""Phase 1 gate for ``scro_validation.harness``.
+"""Phase 1 gate for ``server.scro_harness_core``.
 
 ``SCROHarness`` is the single front door the validation suites will use to
 reach the SUT.  These tests pin the two contracts that make that safe:
@@ -18,25 +18,24 @@ import pytest
 from tests.conftest import SCRO_DIR  # noqa: F401  (ensures sys.path bootstrap)
 
 import scro_harness as H
-from scro_validation.harness import (
+
+from server.scro_harness_core import (
     FlatTransportUnsupported,
     RequirementLedger,
     SCROHarness,
     normalize_scheme,
+    Requirement,
 )
 
 N = 8
 DX = 0.1
 
-
 def _coords(n: int = N) -> np.ndarray:
     return np.arange(n) * DX
-
 
 def _grid(n: int = N) -> np.ndarray:
     x = _coords(n)
     return np.meshgrid(x, x, x, indexing="ij")
-
 
 def _perturbed_metric(n: int = N) -> np.ndarray:
     """Slightly off-Minkowski so the residual is not trivially zero."""
@@ -48,14 +47,12 @@ def _perturbed_metric(n: int = N) -> np.ndarray:
     g[3, 3] = 1.0 + 0.01 * np.sin(2 * np.pi * Z)
     return g
 
-
 def _flat_3metric(n: int = N) -> np.ndarray:
     X, _, _ = _grid(n)
     gamma = np.zeros((3, 3) + X.shape)
     for i in range(3):
         gamma[i, i] = 1.0
     return gamma
-
 
 # -- scheme normalisation ---------------------------------------------------------
 
@@ -76,11 +73,9 @@ def _flat_3metric(n: int = N) -> np.ndarray:
 def test_legacy_and_current_scheme_names_resolve_to_one_class(given, expected):
     assert normalize_scheme(given) == expected
 
-
 def test_an_unknown_scheme_name_is_rejected():
     with pytest.raises(ValueError, match="unknown scheme"):
         normalize_scheme("RK45MagnetoHydro")
-
 
 # -- transport parity -------------------------------------------------------------
 
@@ -105,7 +100,6 @@ def test_both_transports_return_the_same_op11_residual(scheme):
         atol=0.0,
     )
 
-
 def test_combined_transport_asserts_parity_inline():
     """``transport="both"`` must raise rather than return a silent mismatch."""
     g = _perturbed_metric()
@@ -113,7 +107,6 @@ def test_combined_transport_asserts_parity_inline():
         rec = h.op11(h.engine("StandardGridICRO"), g, None, dx=DX)
     assert np.isfinite(rec.max_abs_residual)
     assert {e.transport for e in h.ledger.entries} == {"direct", "flat"}
-
 
 def test_a_dict_returning_operator_agrees_across_transports():
     gamma, K = _flat_3metric(), np.zeros((3, 3, N, N, N))
@@ -124,13 +117,11 @@ def test_a_dict_returning_operator_agrees_across_transports():
     assert set(records) == {"hamiltonian", "momentum", "extrinsic_evolution"}
     assert all(isinstance(r, H.SCROResidualRecord) for r in records.values())
 
-
 def test_flat_transport_refuses_a_call_it_cannot_name():
     with SCROHarness(transport="flat") as h:
         engine = h.engine("StandardGridICRO")
         with pytest.raises(FlatTransportUnsupported):
             h.op("evaluate_schwarzschild_static_slice", engine, np.zeros((4, 4)), 1.0, "surplus")
-
 
 # -- differential tools -----------------------------------------------------------
 
@@ -151,15 +142,13 @@ def test_differential_tools_dispatch_to_the_engine_stencil(scheme, order):
     observed = np.log2(errors[n_coarse] / errors[n_fine]) / np.log2(2)
     assert observed > order - 1.5, (scheme, errors, observed)
 
-
 def test_ricci_tool_is_recorded_in_the_ledger():
     gamma = _flat_3metric()
     with SCROHarness() as h:
-        ricci = h.ricci_scalar(h.engine("StandardGridICRO"), gamma, dx=DX)
+        ricci = h.ricci_tensor3(gamma, engine=h.engine("StandardGridICRO"), dx=DX)
     assert ricci.shape == (3, 3, N, N, N)
     assert [e.op_id for e in h.ledger.entries] == ["ricci_tensor"]
     assert h.ledger.entries[0].status == "DERIVED"
-
 
 # -- lifecycle --------------------------------------------------------------------
 
@@ -172,7 +161,6 @@ def test_close_releases_every_engine_the_harness_created():
     assert h._owned == []
     assert h._owned is not None and h._closed
 
-
 def test_close_is_idempotent():
     h = SCROHarness()
     h.engine("StandardGridICRO")
@@ -180,11 +168,9 @@ def test_close_is_idempotent():
     h.close()
     assert h._owned == []
 
-
 def test_an_invalid_transport_name_is_rejected():
     with pytest.raises(ValueError, match="transport must be"):
         SCROHarness(transport="carrier-pigeon")
-
 
 # -- ledger -----------------------------------------------------------------------
 
@@ -205,7 +191,6 @@ def test_ledger_records_the_requirement_tuple_and_reports_gaps():
     assert "OP_01" in summary["operators_missing"]
     assert summary["complete"] is False
 
-
 def test_ledger_summary_is_json_serialisable(tmp_path):
     import json
 
@@ -217,10 +202,9 @@ def test_ledger_summary_is_json_serialisable(tmp_path):
     assert payload["calls"] == 1
     assert payload["per_operator"]["OP_11_CURVATURE_4D_RESIDUAL"]["calls"] == 1
 
-
 def test_coverage_is_complete_once_every_required_axis_is_touched():
     ledger = RequirementLedger()
-    from scro_validation.harness import Requirement
+    
 
     for op in ("OP_01", "OP_02", "OP_03", "OP_04", "OP_05", "OP_06",
                "OP_07", "OP_08", "OP_09", "OP_10", "OP_11", "OP_14"):

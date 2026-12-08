@@ -40,12 +40,13 @@ import math
 import numpy as np
 import pytest
 
-from ._utils import observed_order
-from .harness import SCROHarness
+from server.scro_harness_core import (
+    SCROHarness,
+    observed_order,
+)
 
 #: Wave profile shared by both gates: E along x, B along y, propagating along z.
 K_Z = 2.0 * math.pi
-
 
 def _exact_travelling_wave(n: int, length: float = 1.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Exact source-free transverse electromagnetic wave on an ``(n, n, n)`` grid.
@@ -62,11 +63,9 @@ def _exact_travelling_wave(n: int, length: float = 1.0) -> tuple[np.ndarray, np.
     current = np.zeros((3, n, n, n))
     return e_field, b_field, current
 
-
 def _use(harness: SCROHarness, n: int, length: float = 1.0) -> SCROHarness:
     """Select the FD4 engine on an ``n^3`` lattice of extent ``length``."""
     return harness.use("StandardGridSCRO", dx=length / n)
-
 
 def _curl(harness: SCROHarness, field: np.ndarray, dx: float) -> np.ndarray:
     """Vector curl assembled from the engine's own axis-by-axis derivative.
@@ -83,12 +82,10 @@ def _curl(harness: SCROHarness, field: np.ndarray, dx: float) -> np.ndarray:
         d(field[1], 0) - d(field[0], 1),
     ])
 
-
 #: Transverse extent of the refinement pencils.  The wave varies only along z, so the
 #: residual is identical on every transverse line; a few cells are enough to expose any
 #: cross-axis stencil leakage while keeping the refined meshes cheap.
 PENCIL = 4
-
 
 def _dynamic_wave_residuals(
     harness: SCROHarness, n: int, length: float = 1.0
@@ -126,7 +123,6 @@ def _dynamic_wave_residuals(
     residual_b = np.abs(dt_b + _curl(harness, e_field, dx))
     return np.stack([residual_e, residual_b])
 
-
 def test_dahlberg_step6_dispersion_observable_is_recovered(harness: SCROHarness) -> None:
     """PASSING GATE (4th order). The engine recovers the analytic phase constant k_z.
 
@@ -154,7 +150,6 @@ def test_dahlberg_step6_dispersion_observable_is_recovered(harness: SCROHarness)
     assert errors[-1] < 1e-5, f"phase constant not recovered: errors {errors}"
     order = math.log2(errors[0] / errors[1])
     assert 3.5 <= order <= 4.5, f"expected 4th-order recovery, measured {order:.2f}"
-
 
 def test_dahlberg_step6_dispersion_relation_is_omega_squared(
     harness: SCROHarness,
@@ -200,7 +195,6 @@ def test_dahlberg_step6_dispersion_relation_is_omega_squared(
     wrong = math.sqrt(2.0 * omega_p**2 + (c_light * K_Z) ** 2)
     assert abs(wrong**2 - omega**2) / omega**2 > 1e-2
 
-
 @pytest.mark.xfail(
     strict=True,
     reason=(
@@ -244,7 +238,6 @@ def test_dahlberg_steps2_to5_dynamic_residual_converges_at_stencil_order(
     assert norms[-1] < 1e-6, f"residual does not converge: {norms}"
     assert all(3.5 <= p <= 4.5 for p in orders), f"expected 4th order, measured {orders}"
 
-
 def test_dahlberg_step4_band_sensitivity_reports_a_uniform_order(
     harness: SCROHarness,
 ) -> None:
@@ -278,7 +271,6 @@ def test_dahlberg_step4_band_sensitivity_reports_a_uniform_order(
             f"band {name!r} residual {norms[-1]:.3e} is not within 100x of the interior "
             f"{interior:.3e}"
         )
-
 
 def test_dahlberg_step5_order_is_withheld_below_the_roundoff_floor(
     harness: SCROHarness,

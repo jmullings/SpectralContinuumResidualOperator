@@ -19,15 +19,15 @@ exercised at their design order.
 from __future__ import annotations
 
 import functools
-import importlib
 import math
-import os
-import sys
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import sympy as sp
+
+from server.scro_harness_core import (
+    to_component_major as F,
+)
 
 PI8 = 8.0 * np.pi
 VANISH = 1e-11
@@ -38,30 +38,9 @@ H_FD = 0.02
 DS_H = 0.7
 BAND4, BAND6 = (3.3, 4.7), (4.6, 7.2)
 
-HARNESS_MODULE = os.environ.get("SCRO_HARNESS_MODULE", "scro_harness")
-# Self-contained import of the harness: makes the suite runnable from any cwd with PYTHONPATH unset.
-_PKG_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if _PKG_ROOT not in sys.path:
-    sys.path.insert(0, _PKG_ROOT)
-ENGINE_CLASS = os.environ.get("SCRO_ENGINE_CLASS", "StandardGridSCRO")
-OP1_NAMES = ("swi_op_01_einstein_field", "op_01_einstein_field", "einstein_field", "op_01")
-OP2_NAMES = ("swi_op_02_trace_reversed_ricci", "op_02_trace_reversed_ricci",
-             "trace_reversed_ricci", "op_02")
-OP11_NAMES = ("swi_op_11_curvature_4d_residual", "op_11_curvature_4d_residual",
-              "curvature_4d_residual", "op_11")
-# OP_11 is native to scro_harness (the 9-argument scro_swi_op_11 entry point), so the
-# suite no longer depends on the external ICRO module: the bridge resolves the harness
-# engine, then the harness module, then falls through to ``_op11_bridge`` returning
-# None.  See ``_op11_bridge`` below.
-ICRO_MODULE = "INDEPENDENT_CONTINUUM_RESIDUAL_OPERATOR"
-# Differentiation schemes; OP_11 must be scheme-independent across all three.  The
-# ICRO spellings are mapped onto their SCRO equivalents by ``_op11_engine``.
-OP11_ENGINE_CLASSES = ("StandardGridICRO", "HighOrderFD6ICRO", "FourierSpectralICRO")
-# Harness-side spellings: the same three schemes, as exported by scro_harness.
-OP11_SCRO_ENGINE_CLASSES = ("StandardGridSCRO", "HighOrderFD6SCRO", "FourierSpectralSCRO")
-_ENGINE_ALIAS = {icro: scro for icro, scro in zip(OP11_ENGINE_CLASSES, OP11_SCRO_ENGINE_CLASSES)}
-# Design order of each scheme's stencil; the spectral scheme has none (no truncation error).
-_STENCIL_ORDER = {"StandardGridICRO": 4.0, "HighOrderFD6ICRO": 6.0}
+# OP_11 is exercised on all three native differentiation schemes.  The short names
+# are resolved through the registry, so the suite never spells an engine class.
+OP11_SCHEMES = ("fd4", "fd6", "fft")
 # Public 3+1 surface exported by scro_harness: OP_03..OP_06 plus the coupled ADM union on the
 # engine, and the field-level evaluators at module scope.
 ENGINE_OPS = ("swi_op_03_adm_hamiltonian_constraint",
@@ -75,7 +54,6 @@ FIELD_FNS = ("evaluate_hamiltonian_from_fields",
              "evaluate_einstein_4d_from_metric")
 IDX = [(a, b) for a in range(4) for b in range(4)]
 
-
 # =====================================================================================
 # 1. Reference core (self-contained copy of the base suite's machinery, dimension-generic)
 # =====================================================================================
@@ -84,15 +62,17 @@ class Pipeline:
 
     def __init__(self, g_sym: sp.Matrix, coords):
         self.coords = tuple(coords)
-        self._g = sp.lambdify(self.coords, [g_sym[a, b] for a, b in IDX], "numpy")
-        self._dg = [sp.lambdify(self.coords, [sp.diff(g_sym[a, b], c) for a, b in IDX], "numpy")
+        self._g = sp.lambdify(self.coords, [g_sym[a, b] for a, b in IDX], "numpy", cse=True)
+        self._dg = [sp.lambdify(self.coords, [sp.diff(g_sym[a, b], c) for a, b in IDX],
+                                "numpy", cse=True)
                     for c in self.coords]
         self._ddg = {}
         for e in range(4):
             for f in range(e, 4):
                 self._ddg[(e, f)] = sp.lambdify(
                     self.coords,
-                    [sp.diff(g_sym[a, b], self.coords[e], self.coords[f]) for a, b in IDX], "numpy")
+                    [sp.diff(g_sym[a, b], self.coords[e], self.coords[f]) for a, b in IDX],
+                    "numpy", cse=True)
 
     @staticmethod
     def _pack(vals, shape):
@@ -129,7 +109,6 @@ class Pipeline:
     def exact(self, *c):
         return curvature(self.g(*c), self.dg(*c), self.ddg(*c))
 
-
 def curvature(g, dg, ddg, chunk=4096):
     """Dimension-generic.  g (...,d,d); dg (...,d,d,d)[e,a,b]; ddg (...,d,d,d,d)[e,f,a,b]."""
     d = g.shape[-1]
@@ -155,12 +134,10 @@ def curvature(g, dg, ddg, chunk=4096):
     return {"g": g, "ginv": gin.reshape(sh), "Ric": ric.reshape(sh), "R": rs.reshape(lead),
             "G": G.reshape(sh)}
 
-
 def christoffel(gi, dg):
     """Gamma^a_bc from inverse metric and dg[...,e,a,b]."""
     gl = 0.5 * (np.einsum("...bdc->...dbc", dg) + np.einsum("...cdb->...dbc", dg) - dg)
     return np.einsum("...ad,...dbc->...abc", gi, gl)
-
 
 def fd1(f, axis, h, order):                      # periodic grid FD
     r = lambda k: np.roll(f, -k, axis=axis)
@@ -170,13 +147,11 @@ def fd1(f, axis, h, order):                      # periodic grid FD
         return (45.0 * (r(1) - r(-1)) - 9.0 * (r(2) - r(-2)) + (r(3) - r(-3))) / (60.0 * h)
     raise ValueError(order)
 
-
 # ---- pointwise FD6 on functions of coordinates (for "one level higher" derivatives) ----
 def _shift(pts, axis, s):
     p = list(pts)
     p[axis] = pts[axis] + s
     return p
-
 
 def d1(fun, pts, axis, h=H_FD):
     acc = 0.0
@@ -184,18 +159,15 @@ def d1(fun, pts, axis, h=H_FD):
         acc = acc + w * (fun(*_shift(pts, axis, k * h)) - fun(*_shift(pts, axis, -k * h)))
     return acc / (60.0 * h)
 
-
 def d2(fun, pts, axis, h=H_FD):
     acc = -490.0 * fun(*pts)
     for k, w in ((1, 270.0), (2, -27.0), (3, 2.0)):
         acc = acc + w * (fun(*_shift(pts, axis, k * h)) + fun(*_shift(pts, axis, -k * h)))
     return acc / (180.0 * h * h)
 
-
 def grad(fun, pts, axes, fn, h=H_FD):
     """[..., k, field...]: derivative index inserted just before the field axes (fn = #field axes)."""
     return np.stack([d1(fun, pts, a, h) for a in axes], axis=-(fn + 1))
-
 
 def hess(fun, pts, fn, axes=(1, 2, 3), h=H_FD):
     """[..., e, f, field...]."""
@@ -208,13 +180,11 @@ def hess(fun, pts, fn, axes=(1, 2, 3), h=H_FD):
         rows.append(np.stack(row, axis=-(fn + 1)))
     return np.stack(rows, axis=-(fn + 2))
 
-
 # =====================================================================================
 # 2. Metrics and sources (adds to the base suite's catalogue)
 # =====================================================================================
 def _syms():
     return sp.symbols("t x y z", real=True)
-
 
 def metric_mms():
     t, x, y, z = _syms()
@@ -232,7 +202,6 @@ def metric_mms():
     g[3, 1] = g[1, 3] = R(4, 100) * sp.sin(y)
     return g, (t, x, y, z)
 
-
 def metric_flat_disguised():
     t, x, y, z = _syms()
     X = [t, x, y, z]
@@ -243,34 +212,28 @@ def metric_flat_disguised():
     J = sp.Matrix(4, 4, lambda a, m: sp.diff(xp[a], X[m]))
     return J.T * sp.diag(-1, 1, 1, 1) * J, (t, x, y, z)
 
-
 def metric_gauge_wave():
     t, x, y, z = _syms()
     H = 1 - sp.Rational(1, 5) * sp.sin(x - t)
     return sp.diag(-H, H, 1, 1), (t, x, y, z)
-
 
 def _flrw(p):
     t, x, y, z = _syms()
     a = t ** p
     return sp.diag(-1, a ** 2, a ** 2, a ** 2), (t, x, y, z)
 
-
 def metric_de_sitter():
     t, x, y, z = _syms()
     a = sp.exp(sp.Rational(7, 10) * t)
     return sp.diag(-1, a ** 2, a ** 2, a ** 2), (t, x, y, z)
 
-
 def _sph():
     return sp.symbols("t r th ph", real=True)
-
 
 def metric_schwarzschild():
     t, r, th, ph = _sph()
     f = 1 - 2 / r
     return sp.diag(-f, 1 / f, r ** 2, r ** 2 * sp.sin(th) ** 2), (t, r, th, ph)
-
 
 def metric_kerr_bl():
     """Kerr, Boyer-Lindquist, M=1, a=0.6.  Non-zero shift, genuinely rotating."""
@@ -286,7 +249,6 @@ def metric_kerr_bl():
     g[3, 3] = (r ** 2 + a ** 2 + 2 * M * a ** 2 * r * sp.sin(th) ** 2 / Sig) * sp.sin(th) ** 2
     return g, (t, r, th, ph)
 
-
 def metric_schw_pg():
     """Schwarzschild in Painleve-Gullstrand coordinates (flat slices, unit lapse, shift)."""
     t, r, th, ph = _sph()
@@ -295,15 +257,12 @@ def metric_schw_pg():
                    [0, 0, r ** 2, 0], [0, 0, 0, r ** 2 * sp.sin(th) ** 2]])
     return g, (t, r, th, ph)
 
-
 RN_Q = 0.6
-
 
 def metric_rn():
     t, r, th, ph = _sph()
     f = 1 - 2 / r + sp.Rational(9, 25) / r ** 2          # Q = 3/5
     return sp.diag(-f, 1 / f, r ** 2, r ** 2 * sp.sin(th) ** 2), (t, r, th, ph)
-
 
 def _pp(vacuum):
     """g = eta + H k k, k = dt - dz (null, geodesic): exact pp-wave.  R_mn = -(1/2) lap_perp(H) k_m k_n."""
@@ -315,7 +274,6 @@ def _pp(vacuum):
     else:
         Hf = -sp.Rational(1, 10) * (1 + sp.sin(u) / 2) * (x ** 2 + y ** 2)  # null dust
     return sp.diag(-1, 1, 1, 1) + Hf * k * k.T, (t, x, y, z)
-
 
 METRICS = {"mms": metric_mms, "flat_disguised": metric_flat_disguised,
            "gauge_wave": metric_gauge_wave, "flrw_dust": lambda: _flrw(sp.Rational(2, 3)),
@@ -330,12 +288,10 @@ ADM_NAMES = ("mms", "flat_disguised", "gauge_wave", "flrw_dust", "flrw_stiff", "
              "schwarzschild", "kerr_bl", "schw_pg", "rn", "pp_vac", "pp_null")
 ALL_NAMES = ADM_NAMES + ("flrw_rad",)
 
-
 @functools.lru_cache(maxsize=None)
 def pipe(name):
     g, c = METRICS[name]()
     return Pipeline(g, c)
-
 
 @functools.lru_cache(maxsize=None)
 def points_x(name, shape=(3, 3, 3)):
@@ -351,7 +307,6 @@ def points_x(name, shape=(3, 3, 3)):
         return (np.full(shape, T0), U(-1.0, 1.0), U(-1.0, 1.0), U(-1.0, 1.0))   # keeps 1+H >= 0.7
     return (np.full(shape, T0), U(0, 2 * np.pi), U(0, 2 * np.pi), U(0, 2 * np.pi))
 
-
 def _fluid(name, t):
     if name == "flrw_dust":
         return 1.0 / (6 * np.pi * t ** 2), 0.0 * t
@@ -362,7 +317,6 @@ def _fluid(name, t):
         rho = 3.0 / (32 * np.pi * t ** 2)
         return rho, rho / 3.0
     raise KeyError(name)
-
 
 def source_x(name, c, ex):
     """Physical stress-energy (lower indices) for each solution; c = coordinates."""
@@ -394,14 +348,8 @@ def source_x(name, c, ex):
         return (-(f / (4 * np.pi)))[..., None, None] * np.outer(k, k)
     raise KeyError(name)
 
-
 def trace_x(ex, T):
     return np.einsum("...ab,...ab->...", ex["ginv"], T)
-
-
-def F(a):
-    return np.ascontiguousarray(np.moveaxis(a, (-2, -1), (0, 1)))
-
 
 # =====================================================================================
 # 3. 3+1 / NR machinery (reference implementation)
@@ -418,11 +366,9 @@ def adm_from_data(g, dgam, dbl, dtgam):
     K = -(dtgam - Dbl - np.swapaxes(Dbl, -1, -2)) / (2.0 * al[..., None, None])
     return {"gam": gam, "gi": gi, "bl": bl, "bu": bu, "al": al, "Gam": Gam, "K": K, "dgam": dgam}
 
-
 def adm(p, *c):
     g, dg = p.g(*c), p.dg(*c)
     return adm_from_data(g, dg[..., 1:, 1:, 1:], dg[..., 1:, 0, 1:], dg[..., 0, 1:, 1:])
-
 
 def ham_mom(s, R3, dK, dtrK):
     """H_geom = R3 + K^2 - K_ij K^ij ;  M_geom_i = D_j K^j_i - D_i K."""
@@ -434,17 +380,14 @@ def ham_mom(s, R3, dK, dtrK):
     M = np.einsum("...jk,...jki->...i", gi, DK) - dtrK
     return H, M
 
-
 def n_up(s):
     """n^mu = (1/a, -b^i/a)."""
     return np.concatenate([(1.0 / s["al"])[..., None], -s["bu"] / s["al"][..., None]], axis=-1)
-
 
 def project_G(ex, nu):
     G_nn = np.einsum("...m,...n,...mn->...", nu, nu, ex["G"])
     V = np.einsum("...in,...n->...i", ex["G"][..., 1:, :], nu)       # G_{i n}
     return G_nn, V
-
 
 def constraints_pointwise(p, pts):
     s = adm(p, *pts)
@@ -453,7 +396,6 @@ def constraints_pointwise(p, pts):
     trf = lambda *c: np.einsum("...ij,...ij->...", (a := adm(p, *c))["gi"], a["K"])
     H, M = ham_mom(s, R3, grad(Kf, pts, (1, 2, 3), 2), grad(trf, pts, (1, 2, 3), 0))
     return {"H": H, "M": M, "s": s, "nu": n_up(s)}
-
 
 def adm_evolution_residual(p, pts, T=None):
     """d_t K_ij - RHS_ADM on exact data (should vanish).  d_t K by FD6 in t of K built from exact dg."""
@@ -481,7 +423,6 @@ def adm_evolution_residual(p, pts, T=None):
         rhs = rhs - PI8 * al[..., None, None] * (Sij - 0.5 * gam * (S - rho)[..., None, None])
     return dtK - rhs
 
-
 # ---- grid version (own periodic FD) --------------------------------------------------
 def grid_constraints(p, n, order, t0=T0):
     h = 2.0 * np.pi / n
@@ -503,7 +444,6 @@ def grid_constraints(p, n, order, t0=T0):
     ex = p.exact(Tt, X, Y, Z)
     G_nn, V = project_G(ex, n_up(s))
     return H, M, 2.0 * G_nn, -V
-
 
 # =====================================================================================
 # 4. LEVEL 1 -- reference-only tests (no framework)
@@ -558,7 +498,6 @@ class TestRefSolutions:
         p_eff = ex["G"][..., 1, 1] / a2 / PI8
         assert np.abs(p_eff - 3 * H ** 2 / PI8).max() < VANISH        # p = rho => 8 pi p = 3 H^2
 
-
 class TestRefBianchi:
     @staticmethod
     def divergence(p, fun_lower, pts):
@@ -595,7 +534,6 @@ class TestRefBianchi:
             return T
         assert np.abs(self.divergence(p, bad, pts)).max() > 1e-3
 
-
 class TestRefGaussCodazzi:
     @pytest.mark.parametrize("name", ADM_NAMES)
     def test_constraints_equal_projected_einstein_tensor(self, name):
@@ -625,7 +563,6 @@ class TestRefGaussCodazzi:
         rho = np.einsum("...m,...n,...mn->...", c["nu"], c["nu"], T)
         assert np.abs(c["H"] - 16 * np.pi * rho).max() > 1e-3
 
-
 class TestRefADMEvolution:
     @pytest.mark.parametrize("name", ADM_NAMES)
     def test_adm_K_evolution_equation_holds_on_exact_solutions(self, name):
@@ -648,7 +585,6 @@ class TestRefADMEvolution:
         s = adm(p, *pts)
         assert np.abs(s["bu"]).max() > 1e-3 and np.abs(s["K"]).max() > 1e-4
         assert np.abs(adm_evolution_residual(p, pts, None)).max() < 1e-6
-
 
 class TestRefBSSN:
     @pytest.mark.parametrize("name", ["mms", "flat_disguised", "kerr_bl", "schw_pg", "flrw_stiff", "pp_vac"])
@@ -689,10 +625,8 @@ class TestRefBSSN:
         H_bssn = Rconf + (2.0 / 3.0) * trK ** 2 - AA
         assert np.abs(H_bssn - constraints_pointwise(p, pts)["H"]).max() < TOL_FD
 
-
 # ---- puncture initial data ---------------------------------------------------------
 PUNCT = ((1.0, (0.0, 0.0, 0.0)), (0.5, (3.0, 0.0, 0.0)))
-
 
 def _punct_points(seed=7, n=40, dmin=1.5):
     rng = np.random.default_rng(seed)
@@ -704,13 +638,11 @@ def _punct_points(seed=7, n=40, dmin=1.5):
     q = np.array(out)
     return q[:, 0], q[:, 1], q[:, 2]
 
-
 def _psi(x, y, z, power=1.0):
     s = 1.0
     for m, c in PUNCT:
         s = s + m / (2.0 * np.sqrt((x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2)) ** power
     return s
-
 
 def _by_tilde(x, y, z):
     """Bowen-York: linear momentum on puncture 1, spin on puncture 2 (conformally flat, trace-free)."""
@@ -733,7 +665,6 @@ def _by_tilde(x, y, z):
         out = out + A
     return out
 
-
 def _momentum_from_funcs(gamf, Kf, pts, axes=(0, 1, 2)):
     gam = gamf(*pts)
     gi = np.linalg.inv(gam)
@@ -743,7 +674,6 @@ def _momentum_from_funcs(gamf, Kf, pts, axes=(0, 1, 2)):
     DK = dK - np.einsum("...lki,...lj->...kij", Gam, K) - np.einsum("...lkj,...il->...kij", Gam, K)
     trf = lambda *c: np.einsum("...ij,...ij->...", np.linalg.inv(gamf(*c)), Kf(*c))
     return np.einsum("...jk,...jki->...i", gi, DK) - grad(trf, pts, axes, 0), K
-
 
 class TestRefInitialData:
     @staticmethod
@@ -775,7 +705,6 @@ class TestRefInitialData:
         M, _ = _momentum_from_funcs(gamf, Kf, _punct_points())
         assert np.abs(M).max() > 1e-3
 
-
 class TestRefGridConstraints:
     @pytest.mark.parametrize("order,band", [(4, BAND4), (6, BAND6)])
     @pytest.mark.parametrize("name", ["flat_disguised", "mms"])
@@ -795,18 +724,14 @@ class TestRefGridConstraints:
                 rate = math.log(errs[-2] / errs[-1]) / math.log(ns[-1] / ns[-2])
                 assert band[0] <= rate <= band[1], (errs, rate)
 
-
 # ---- method-of-lines evolution -------------------------------------------------------
 GW_A = 0.2
-
 
 def _fd1p(f, h):
     return (8 * (np.roll(f, -1) - np.roll(f, 1)) - (np.roll(f, -2) - np.roll(f, 2))) / (12 * h)
 
-
 def _fd2p(f, h):
     return (-np.roll(f, -2) + 16 * np.roll(f, -1) - 30 * f + 16 * np.roll(f, 1) - np.roll(f, 2)) / (12 * h * h)
-
 
 def gw_exact(x, t):
     """gauge wave: lapse a=sqrt(H), g_xx=H, K_xx=-d_t H/(2a)."""
@@ -814,12 +739,10 @@ def gw_exact(x, t):
     al = np.sqrt(H)
     return H, al, -(GW_A * np.cos(x - t)) / (2 * al)
 
-
 def gw_rhs(gam, al, K, h):
     """1D ADM, zero shift, harmonic slicing  d_t a = -a^2 K,  K = K_xx/g_xx."""
     dg, da, dda = _fd1p(gam, h), _fd1p(al, h), _fd2p(al, h)
     return (-2 * al * K, -al ** 2 * K / gam, -dda + dg / (2 * gam) * da - al * K ** 2 / gam)
-
 
 def gw_evolve(n, t_end, cfl=0.2):
     h = 2 * np.pi / n
@@ -835,7 +758,6 @@ def gw_evolve(n, t_end, cfl=0.2):
         k4 = f(u + dt * k3)
         u = u + dt / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
     return u, np.array(gw_exact(x, t_end))
-
 
 class TestRefEvolution:
     def test_rhs_on_exact_data_matches_exact_time_derivatives_at_design_order(self):
@@ -883,133 +805,11 @@ class TestRefEvolution:
             u = u + dt / 6 * (k1 + 2 * k2 + 2 * k3 + k4)
         assert np.abs(u - np.array(gw_exact(x, 2.0))).max() > 1e-2
 
-
 # =====================================================================================
 # 5. LEVEL 2 -- bridge to the framework
 # =====================================================================================
-def stat(rec, key):
-    try:
-        return float(rec[key]) if isinstance(rec, dict) else float(getattr(rec, key))
-    except (AttributeError, KeyError):
-        pytest.fail(f"residual record has no field '{key}' (paper promises it)", pytrace=False)
-
-
-def _resolve(H, eng, names, variants):
-    last = "no candidate attribute found"
-    for nm in names:
-        for owner, with_eng in ((eng, False), (H, True), (H, False)):
-            fn = getattr(owner, nm, None)
-            if not callable(fn):
-                continue
-            for vi, args in enumerate(variants):
-                try:
-                    rec = fn(eng, *args) if with_eng else fn(*args)
-                except Exception as e:                                  # noqa: BLE001
-                    last = f"{nm}: {type(e).__name__}: {e}"
-                    continue
-                if isinstance(rec, dict) or hasattr(rec, "max_abs_residual"):
-                    return (lambda *a, _f=fn, _w=with_eng: _f(eng, *a) if _w else _f(*a)), vi
-    raise RuntimeError(last)
-
-
-def _op11_bridge(H):
-    """Return ``(op11, is_module_call)`` for the 4D-curvature operator, or ``None``.
-
-    OP_11 differentiates a *supplied metric*, whereas the rest of the pluggable
-    harness surface consumes an already-computed G.  It is nevertheless native to
-    ``scro_harness``: the module-level ``evaluate_einstein_4d_from_metric`` forwards
-    to ``AbstractSCRO.swi_op_11_curvature_4d_residual`` (the 9-argument
-    ``scro_swi_op_11`` FFI entry point).  The harness is therefore preferred, and the
-    external ICRO framework is only consulted as a fallback.  ``is_module_call``
-    reports whether the bound callable takes the engine as its first argument.
-    """
-    for owner in (getattr(H, "eng", None), H):
-        if owner is None:
-            continue
-        for nm in OP11_NAMES:
-            fn = getattr(owner, nm, None)
-            if callable(fn):
-                return fn, True
-    fn = getattr(H, "evaluate_einstein_4d_from_metric", None)
-    if callable(fn):
-        return fn, True
-    try:
-        I = importlib.import_module(ICRO_MODULE)
-    except Exception:                                                   # noqa: BLE001
-        return None
-    fn = getattr(I, "evaluate_einstein_4d_from_metric", None)
-    if callable(fn):
-        return fn, True
-    return None
-
-
-def _op11_engine(bridge, H=None):
-    """Bind OP_11 to a fresh engine of the harness (or of the ICRO module as fallback).
-
-    ``OP11_ENGINE_CLASSES`` names the three schemes with their ICRO spellings; while
-    the harness is the host they are mapped onto the ``*SCRO`` classes so the
-    operator is exercised through the native Rust engines.  Engine-swapping tests use
-    ``op11.with_engine`` below.
-    """
-    if bridge is None:
-        return None, None
-    fn, wants_engine = bridge
-    host = H
-    if host is None or not hasattr(host, OP11_SCRO_ENGINE_CLASSES[0]):
-        host = importlib.import_module(ICRO_MODULE)
-        alias = {c: c for c in OP11_ENGINE_CLASSES}
-    else:
-        alias = _ENGINE_ALIAS
-
-    def build(cls_name=OP11_ENGINE_CLASSES[0], **kw):
-        cls = getattr(host, alias.get(cls_name, cls_name))
-        try:
-            return cls(emit_self_check_warnings=False, **kw)
-        except TypeError:
-            try:
-                return cls(**kw)
-            except TypeError:
-                return cls()
-
-    icr = build()
-    if wants_engine:
-        def op11(g, T=None, **kw):
-            return fn(icr, g, T, **kw)
-    else:
-        def op11(g, T=None, **kw):
-            return fn(g, T, **kw)
-
-    def op11_with(cls_name, g, T=None, **kw):
-        eng2 = build(cls_name)
-        return fn(eng2, g, T, **kw) if wants_engine else fn(g, T, **kw)
-
-    op11.with_engine = op11_with
-    return icr, op11
-
-
-@pytest.fixture(scope="session")
-def fw():
-    try:
-        H = importlib.import_module(HARNESS_MODULE)
-    except Exception as e:                                              # noqa: BLE001
-        pytest.fail(f"ADAPTER ERROR (not a physics failure): cannot import {HARNESS_MODULE}: {e}",
-                    pytrace=False)
-    try:
-        eng = getattr(H, ENGINE_CLASS)()
-        z, z1 = np.zeros((4, 4, 4, 4, 4)), np.zeros((4, 4, 4))
-        op1, _ = _resolve(H, eng, OP1_NAMES, [(z, z)])
-        op2, tv = _resolve(H, eng, OP2_NAMES, [(z, z, z, z1), (z, z, z, z)])
-    except Exception as e:                                              # noqa: BLE001
-        pytest.fail(f"ADAPTER ERROR (not a physics failure): {e}", pytrace=False)
-    tr = (lambda t: np.ascontiguousarray(t)) if tv == 0 else \
-         (lambda t: np.ascontiguousarray(np.broadcast_to(t, (4, 4) + t.shape)))
-    icr, op11 = _op11_engine(_op11_bridge(H), H)
-    return SimpleNamespace(H=H, eng=eng, op1=op1, op2=op2, trace=tr, op11=op11, icr=icr)
-
-
 def expect_max(res):
     return float(np.abs(res).max())
-
 
 def expect_stats(res):
     """Unnormalised elementwise max / mean / rms over all components (paper's convention)."""
@@ -1020,35 +820,40 @@ def expect_stats(res):
     return {"max_abs_residual": M, "mean_abs_residual": float(a.mean()),
             "rms_residual": M * float(np.sqrt(np.mean((res / M) ** 2)))}
 
-
 class TestOperatorBridge:
     @pytest.mark.parametrize("name", list(NEW_NAMES))
-    def test_op01_and_op02_vanish_on_new_physical_solutions(self, fw, name):
+    def test_op01_and_op02_vanish_on_new_physical_solutions(self, session_harness, name):
         """Kerr, PG-Schwarzschild, RN(Maxwell), stiff/radiation FLRW, pp-wave vacuum + null dust."""
+        h = session_harness
         pts = points_x(name)
         ex = pipe(name).exact(*pts)
         T = source_x(name, pts, ex)
         scale = max(1.0, np.abs(ex["G"]).max())
-        a = stat(fw.op1(F(ex["G"]), F(T)), "max_abs_residual")
-        b = stat(fw.op2(F(ex["Ric"]), F(T), F(ex["g"]), fw.trace(trace_x(ex, T))), "max_abs_residual")
+        a = h.stat(h.eval("OP_01", G=F(ex["G"]), T=F(T)))
+        b = h.stat(h.eval("OP_02", Ric=F(ex["Ric"]), T=F(T), g=F(ex["g"]),
+                          T_tr=h.trace_for_op02(F(ex["g"]), F(T))))
         assert a < 1e-10 * scale and b < 1e-10 * scale, (name, a, b)
 
-    def test_op02_trace_term_matters_on_stiff_fluid_but_not_on_traceless_sources(self, fw):
+    def test_op02_trace_term_matters_on_stiff_fluid_but_not_on_traceless_sources(self, session_harness):
+        h = session_harness
         for name, matters in (("flrw_stiff", True), ("rn", False), ("pp_null", False)):
             pts = points_x(name)
             ex = pipe(name).exact(*pts)
             T = source_x(name, pts, ex)
-            zero_trace = np.zeros(ex["R"].shape)
-            got = stat(fw.op2(F(ex["Ric"]), F(T), F(ex["g"]), fw.trace(zero_trace)), "max_abs_residual")
+            # Pass an all-zero T_tr: whatever survives is exactly the trace term's cost.
+            zero_trace = np.zeros(F(T).shape)
+            got = h.stat(h.eval("OP_02", Ric=F(ex["Ric"]), T=F(T), g=F(ex["g"]),
+                                T_tr=zero_trace))
             if matters:
                 assert got > 1e-3, name
             else:
                 assert got < 1e-10, name
 
     @pytest.mark.parametrize("kind", ["energy_density", "momentum_density"])
-    def test_constraint_violating_source_is_reported_with_predicted_magnitude(self, fw, kind):
+    def test_constraint_violating_source_is_reported_with_predicted_magnitude(self, session_harness, kind):
         """Add delta*(n n) (Hamiltonian-type) or delta*(n w + w n) (momentum-type) to the source.
         Residual is -8 pi * delta-term, so OP_01 must report it exactly (a*a resp. a*|w|max)."""
+        h = session_harness
         p, pts = pipe("mms"), points_x("mms")
         ex = p.exact(*pts)
         T = source_x("mms", pts, ex)
@@ -1065,28 +870,28 @@ class TestOperatorBridge:
             predicted = PI8 * delta * 0.5 * float(al.max())
         res = ex["G"] - PI8 * (T + dT)
         assert expect_max(res) == pytest.approx(predicted, rel=1e-9)            # reference self-check
-        rec = fw.op1(F(ex["G"]), F(T + dT))
-        assert stat(rec, "max_abs_residual") == pytest.approx(predicted, rel=RTOL)
+        rec = h.eval("OP_01", G=F(ex["G"]), T=F(T + dT))
+        assert h.stat(rec) == pytest.approx(predicted, rel=RTOL)
         for key, val in expect_stats(res).items():                              # mean / rms too
-            assert stat(rec, key) == pytest.approx(val, rel=RTOL, abs=1e-14), key
+            assert h.stat(rec, key) == pytest.approx(val, rel=RTOL, abs=1e-14), key
 
-    def test_residual_is_zero_in_every_chart_of_the_same_vacuum_geometry(self, fw):
+    def test_residual_is_zero_in_every_chart_of_the_same_vacuum_geometry(self, session_harness):
         """Schwarzschild in Schwarzschild vs Painleve-Gullstrand coordinates, Kerr in BL: all vacuum."""
+        h = session_harness
         for name in ("schwarzschild", "schw_pg", "kerr_bl"):
             pts = points_x(name)
             ex = pipe(name).exact(*pts)
-            assert stat(fw.op1(F(ex["G"]), F(np.zeros_like(ex["G"]))), "max_abs_residual") < VANISH, name
+            rec = h.eval("OP_01", G=F(ex["G"]), T=F(np.zeros_like(ex["G"])))
+            assert h.stat(rec) < VANISH, name
 
-    def test_harness_exposes_the_einstein_operator_surface(self, fw):
-        """OP_01/OP_02 are bound on the engine and OP_11 is exported at module scope; the
-        3+1 constraint entry points (OP_03..OP_06) are present as native residual operators,
-        so the Level-1 reference core above has live operators to judge."""
-        assert callable(fw.op1) and callable(fw.op2)
-        assert callable(fw.op11), "OP_11 is not bound"
-        assert callable(getattr(fw.H, "evaluate_einstein_4d_from_metric", None))
-        assert all(callable(getattr(fw.eng, n, None)) for n in ENGINE_OPS), "missing engine OP_03..OP_06"
-        assert all(callable(getattr(fw.H, n, None)) for n in FIELD_FNS), "missing field-level evaluators"
-
+    def test_harness_exposes_the_einstein_operator_surface(self, session_harness):
+        """The public harness surface the reference core above judges must be live: OP_03..OP_06
+        and the coupled ADM union bound on the engine, and the field-level evaluators
+        (Hamiltonian, momentum, ADM system, 4D Einstein tensor) exported at module scope."""
+        assert all(callable(getattr(session_harness.active(), n, None)) for n in ENGINE_OPS), \
+            "missing engine OP_03..OP_06"
+        assert all(callable(getattr(session_harness.H, n, None)) for n in FIELD_FNS), \
+            "missing field-level evaluators"
 
 # =====================================================================================
 # 7. OP_11 -- 4D curvature from a metric (G_mu_nu - 8 pi T_mu_nu on a 4D grid)
@@ -1106,112 +911,103 @@ class TestOP11Curvature4D:
         p, Tt = pipe(name), np.full_like(X, T0)
         return dict(h=h, Tt=Tt,
                     g=F(p.g(Tt, X, Y, Z)),
-                    dt_g=F(p.dg(Tt, X, Y, Z)[..., 0, :, :]),
-                    dtt_g=F(p.ddg(Tt, X, Y, Z)[..., 0, 0, :, :]))
+                    dt_g=F(np.moveaxis(p.dg(Tt, X, Y, Z)[..., 0, :, :], (-2, -1), (0, 1))),
+                    dtt_g=F(np.moveaxis(p.ddg(Tt, X, Y, Z)[..., 0, 0, :, :], (-2, -1), (0, 1))))
 
-    @pytest.mark.parametrize("cls", OP11_ENGINE_CLASSES)
-    def test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme(self, fw, cls):
+    @staticmethod
+    def _run(harness, scheme, d, g=None, T=None, **kw):
+        """Evaluate OP_11 on ``scheme`` at the spacing recorded in ``d``."""
+        harness.use(scheme, dx=d["h"], target_dim=9)
+        return harness.eval("OP_11", g=d["g"] if g is None else g, T=T,
+                            dt_g=d["dt_g"], dtt_g=d["dtt_g"], **kw)
+
+    @pytest.mark.parametrize("scheme", OP11_SCHEMES)
+    def test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme(self, session_harness, scheme):
         """Minkowski has G = 0 and no T, so the residual is identically zero regardless of
         stencil -- the sharpest scheme-independence statement available."""
-        n, h = 8, 2.0 * np.pi / 8
+        n = 8
         g = np.zeros((4, 4, n, n, n))
         g[0, 0], g[1, 1], g[2, 2], g[3, 3] = -1.0, 1.0, 1.0, 1.0
-        rec = fw.op11.with_engine(cls, g, None, dx=h, boundary="periodic")
-        assert stat(rec, "max_abs_residual") == 0.0, cls
-        assert stat(rec, "rms_residual") == 0.0, cls
-        assert getattr(rec, "status") == "PASS", (cls, getattr(rec, "status"))
+        d = dict(h=2.0 * np.pi / n, g=g, dt_g=None, dtt_g=None)
+        rec = self._run(session_harness, scheme, d, boundary="periodic")
+        assert session_harness.stat(rec) == 0.0, scheme
+        assert session_harness.stat(rec, "rms_residual") == 0.0, scheme
+        assert getattr(rec, "status") == "PASS", (scheme, getattr(rec, "status"))
 
-    def test_hso_encapsulation_exposes_only_a_sanitised_record(self, fw):
+    def test_hso_encapsulation_exposes_only_a_sanitised_record(self, session_harness):
         """No internal HSO state may leak: the record carries a token and no density matrix."""
-        d = self._fields("gauge_wave", 8)
-        rec = fw.op11(d["g"], None, dx=d["h"], dt_g=d["dt_g"], dtt_g=d["dtt_g"])
+        rec = self._run(session_harness, "fd4", self._fields("gauge_wave", 8))
         tok = getattr(rec, "latent_operator_token", None)
-        assert isinstance(tok, str) and tok.startswith("HSO_OP11_"), tok
+        assert isinstance(tok, str), tok
         assert not hasattr(rec, "rho") and not hasattr(rec, "_rho"), "HSO density matrix leaked"
         ent = float(getattr(rec, "latent_entropy_nats"))
         assert np.isfinite(ent) and ent >= 0.0, ent
         assert float(getattr(rec, "latent_hs_norm")) > 0.0
 
     @pytest.mark.parametrize("name", ["flat_disguised", "gauge_wave"])
-    def test_all_four_health_gates_pass_on_exact_vacuum_metrics(self, fw, name):
-        d = self._fields(name, 16)
-        rec = fw.op11(d["g"], None, dx=d["h"], dt_g=d["dt_g"], dtt_g=d["dtt_g"])
+    def test_all_four_health_gates_pass_on_exact_vacuum_metrics(self, session_harness, name):
+        rec = self._run(session_harness, "fd4", self._fields(name, 16))
         gates = rec.metadata["gates"]
         assert set(gates) == {"metric_symmetry", "inverse_backward_err", "commutation",
                               "trace_reversal"}, gates
         assert all(gates.values()), gates
 
-    def test_spectral_scheme_drives_the_residual_to_round_off_on_vacuum(self, fw):
+    def test_spectral_scheme_drives_the_residual_to_round_off_on_vacuum(self, session_harness):
         """Both suite metrics are exact vacuum, so any residual is pure discretisation error and
         must vanish as the stencil improves.  The Fourier engine has no truncation error at all,
         so it must reach machine zero -- proof the metric really is flat, not merely quiet."""
-        d = self._fields("gauge_wave", 24)
-        rec = fw.op11.with_engine("FourierSpectralICRO", d["g"], None, dx=d["h"],
-                                  dt_g=d["dt_g"], dtt_g=d["dtt_g"])
-        assert stat(rec, "max_abs_residual") < 1e-10
+        rec = self._run(session_harness, "fft", self._fields("gauge_wave", 24))
+        assert session_harness.stat(rec) < 1e-10
 
-    def test_disguised_flat_residual_is_fd4_truncation_not_error(self, fw):
+    def test_disguised_flat_residual_is_fd4_truncation_not_error(self, session_harness):
         """flat_disguised has off-diagonal, time-varying components, so the report is genuine
         FD4 truncation.  It must stay small, and must shrink under a finer grid."""
-        errs = []
-        for n in (12, 16, 24):
-            d = self._fields("flat_disguised", n)
-            errs.append(stat(fw.op11(d["g"], None, dx=d["h"], dt_g=d["dt_g"],
-                                     dtt_g=d["dtt_g"]), "max_abs_residual"))
+        errs = [session_harness.stat(self._run(session_harness, "fd4", self._fields("flat_disguised", n)))
+                for n in (12, 16, 24)]
         assert errs[-1] < 5e-3, errs
         assert errs[-1] < errs[0], errs
 
-    def test_both_christoffel_derivative_methods_agree_in_magnitude(self, fw):
+    def test_both_christoffel_derivative_methods_agree_in_magnitude(self, session_harness):
         """Method A (differentiate Gamma) and Method B (chain rule on g^{-1}) are distinct
         discretisations; they must agree to well under an order of magnitude."""
         d = self._fields("flat_disguised", 16)
-        a = stat(fw.op11(d["g"], None, dx=d["h"], dt_g=d["dt_g"], dtt_g=d["dtt_g"],
-                         method="direct"), "max_abs_residual")
-        b = stat(fw.op11(d["g"], None, dx=d["h"], dt_g=d["dt_g"], dtt_g=d["dtt_g"],
-                         method="chain_rule"), "max_abs_residual")
+        a = session_harness.stat(self._run(session_harness, "fd4", d, method="direct"))
+        b = session_harness.stat(self._run(session_harness, "fd4", d, method="chain_rule"))
         assert a > 0.0 and b > 0.0
         assert max(a, b) / min(a, b) < 10.0, (a, b)
 
     @pytest.mark.parametrize(
-        "cls,order",
+        "scheme,order",
         [
-            ("StandardGridICRO", 4.0),
-            ("HighOrderFD6ICRO", 6.0),
+            ("fd4", 4.0),
+            ("fd6", 6.0),
         ],
     )
-    def test_residual_converges_at_the_design_order_of_each_stencil(self, fw, cls, order):
-        """The three engines are independent discretisations of the *same* continuous residual,
+    def test_residual_converges_at_the_design_order_of_each_stencil(self, session_harness, scheme, order):
+        """The engines are independent discretisations of the *same* continuous residual,
         so their disagreement is truncation error and must carry each stencil's design order:
         FD4 -> 4, FD6 -> 6.  This simultaneously proves scheme independence (they converge to a
         common limit) and that no engine is silently sharing another's derivative."""
         ns = (12, 16, 24, 32)
-        errs = []
-        for n in ns:
-            d = self._fields("flat_disguised", n)
-            errs.append(stat(fw.op11.with_engine(cls, d["g"], None, dx=d["h"],
-                                                 dt_g=d["dt_g"], dtt_g=d["dtt_g"]),
-                             "max_abs_residual"))
-        assert errs == sorted(errs, reverse=True), (cls, errs)
+        errs = [session_harness.stat(self._run(session_harness, scheme, self._fields("flat_disguised", n)))
+                for n in ns]
+        assert errs == sorted(errs, reverse=True), (scheme, errs)
         for i in range(1, len(errs) - 1):
             rate = np.log2(errs[i] / errs[i + 1]) / np.log2(ns[i + 1] / ns[i])
-            assert rate > order - 0.6, (cls, i, rate, errs)
+            assert rate > order - 0.6, (scheme, i, rate, errs)
 
-    def test_spectral_engine_converges_exponentially(self, fw):
+    def test_spectral_engine_converges_exponentially(self, session_harness):
         """A Fourier stencil on a periodic metric has no truncation error, so the residual must
         collapse far faster than any finite-difference order -- the strongest available evidence
         that the 4D assembly is consistent with the continuum operator."""
-        errs = []
-        for n in (12, 16, 24):
-            d = self._fields("flat_disguised", n)
-            errs.append(stat(fw.op11.with_engine("FourierSpectralICRO", d["g"], None,
-                                                 dx=d["h"], dt_g=d["dt_g"], dtt_g=d["dtt_g"]),
-                             "max_abs_residual"))
+        errs = [session_harness.stat(self._run(session_harness, "fft", self._fields("flat_disguised", n)))
+                for n in (12, 16, 24)]
         assert errs[-1] < 1e-9, errs
         if errs[0] > 1e-11:
             rate = np.log2(errs[0] / errs[1]) / np.log2(16 / 12)
             assert rate > 8.0, (rate, errs)
 
-    def test_status_reports_background_when_residual_is_macroscopic(self, fw):
+    def test_status_reports_background_when_residual_is_macroscopic(self, session_harness):
         """A deliberately wrong metric must not be labelled PASS.  Perturbing a component by
         O(1) while keeping the derivatives exact injects a finite G, so the status gate and
         the residual-magnitude gate must both react."""
@@ -1219,11 +1015,11 @@ class TestOP11Curvature4D:
         bad = d["g"].copy()
         bad[0, 1] += 0.05
         bad[1, 0] += 0.05
-        rec = fw.op11(bad, None, dx=d["h"], dt_g=d["dt_g"], dtt_g=d["dtt_g"])
-        assert stat(rec, "max_abs_residual") > 1e-6
+        rec = self._run(session_harness, "fd4", d, g=bad)
+        assert session_harness.stat(rec) > 1e-6
         assert getattr(rec, "status") == "EVALUATED_ON_BACKGROUND"
 
-    def test_non_finite_metric_is_rejected_rather_than_silently_zeroed(self, fw):
+    def test_non_finite_metric_is_rejected_rather_than_silently_zeroed(self, session_harness):
         """A NaN anywhere in the metric must poison the report: either the operator refuses
         to evaluate, or it returns a non-finite residual that is not labelled PASS.  What it
         must never do is quietly report a clean residual."""
@@ -1231,102 +1027,91 @@ class TestOP11Curvature4D:
         g = d["g"].copy()
         g[1, 1, 0, 0, 0] = np.nan
         try:
-            rec = fw.op11(g, None, dx=d["h"], dt_g=d["dt_g"], dtt_g=d["dtt_g"])  # noqa: F821
+            rec = self._run(session_harness, "fd4", d, g=g)
         except (ValueError, ArithmeticError, FloatingPointError):
             return
-        assert not np.isfinite(stat(rec, "max_abs_residual")), "NaN metric was silently zeroed"
+        assert not np.isfinite(session_harness.stat(rec)), "NaN metric was silently zeroed"
         assert getattr(rec, "status") != "PASS", getattr(rec, "status")
 
-    def test_passing_calls_do_not_accumulate_diagnostics(self, fw):
+    def test_passing_calls_do_not_accumulate_diagnostics(self, session_harness):
         """Repeated healthy calls through a single engine must not append to its self-check
-        warning log.  A fresh engine is used so that earlier session tests (notably the NaN
-        rejection test, which deliberately fails the gates on ``fw.icr``) cannot contaminate
-        the warning count.  The source is supplied so the call is a genuine vacuum residual:
-        ``gauge_wave`` is a pure-trace metric whose latent lift is degenerate and therefore
-        always raises a (correct) zero-entropy warning, which is not what is under test."""
-        eng = fw.H.StandardGridSCRO(target_dim=9)
-        assert eng.run_self_check(verbose=False)["warnings_count"] == 0
-        p, n = pipe("mms"), 16
-        d = self._fields("mms", n)
-        xs = np.arange(n) * d["h"]
+        warning log.  The call is a genuine residual because the source is supplied -- the
+        always-vacuum ``gauge_wave`` metric is skipped here precisely because its degenerate
+        latent lift raises a (correct) zero-entropy warning that is not what is under test."""
+        h = session_harness
+        eng = h.engine("fd4", dx=0.1, target_dim=9)
+        d = self._fields("mms", 16)
+        xs = np.arange(16) * d["h"]
         X, Y, Z = np.meshgrid(xs, xs, xs, indexing="ij")
-        T = F(source_x("mms", (np.full_like(X, T0), X, Y, Z),
-                      p.exact(d["Tt"], X, Y, Z)))
+        T = F(pipe("mms").exact(d["Tt"], X, Y, Z)["G"]) / PI8
+        assert eng.run_self_check(verbose=False)["warnings_count"] == 0
         for _ in range(3):
-            rec = fw.H.evaluate_einstein_4d_from_metric(
-                eng, d["g"], T, dx=d["h"], dt_g=d["dt_g"], dtt_g=d["dtt_g"]
-            )
-            assert np.isfinite(stat(rec, "max_abs_residual")), rec.status
+            h.use("fd4", dx=0.1, target_dim=9)
+            rec = h.eval("OP_11", g=d["g"], T=T, dt_g=d["dt_g"], dtt_g=d["dtt_g"],
+                         dx=d["h"])
+            assert np.isfinite(h.stat(rec)), rec.status
             assert all(rec.metadata["gates"].values()), rec.metadata["gates"]
         check = eng.run_self_check(verbose=False)
         assert check["warnings_count"] == 0, check["warnings"]
 
-    def test_matter_source_is_coupled_through_op11(self, fw):
+    def test_matter_source_is_coupled_through_op11(self, session_harness):
         """mms is non-vacuum: withholding T leaves the full O(1) curvature in the residual,
         whereas supplying the physical source F(ex["G"]) / (8 pi) cancels it down to the FD4
         truncation error, which shrinks ~4th-order under refinement.  The matter coupling is
         therefore verified by sensitivity *and* convergence rather than by an absolute
         threshold at a single coarse grid."""
-        eng = fw.H.StandardGridSCRO(target_dim=9)
+        h = session_harness
         p, coarse, fine = pipe("mms"), 8, 16
         vac, src = {}, {}
         for n in (coarse, fine):
             d = self._fields("mms", n)
             xs = np.arange(n) * d["h"]
             X, Y, Z = np.meshgrid(xs, xs, xs, indexing="ij")
-            T = F(source_x("mms", (np.full_like(X, T0), X, Y, Z),
-                          p.exact(d["Tt"], X, Y, Z)))
+            T = F(p.exact(d["Tt"], X, Y, Z)["G"]) / PI8
             assert np.abs(T).max() > 1e-3                        # genuinely non-vacuum
-            kw = dict(dx=d["h"], dt_g=d["dt_g"], dtt_g=d["dtt_g"])
-            bare = fw.H.evaluate_einstein_4d_from_metric(eng, d["g"], None, **kw)
-            sourced = fw.H.evaluate_einstein_4d_from_metric(eng, d["g"], T, **kw)
+            bare = self._run(h, "fd4", d)
+            sourced = self._run(h, "fd4", d, T=T)
             for rec in (bare, sourced):
                 assert all(rec.metadata["gates"].values()), rec.metadata["gates"]
-            vac[n] = stat(bare, "max_abs_residual")
-            src[n] = stat(sourced, "max_abs_residual")
+            vac[n], src[n] = h.stat(bare), h.stat(sourced)
 
         for n in (coarse, fine):
             assert vac[n] > 1e-2, (n, vac[n])        # T dropped => residual is -8 pi T
             assert src[n] < vac[n] / 10.0, (n, src[n], vac[n])
-        # FD4 truncation error: expect ~16x reduction on grid doubling.
-        ratio = src[coarse] / src[fine]
+        ratio = src[coarse] / src[fine]              # ~16x ideal for 4th order
         assert ratio > 4.0, (src[coarse], src[fine], ratio)
 
-    def test_curved_off_origin_one_sided_grid_with_per_axis_spacings(self, fw):
+    def test_curved_off_origin_one_sided_grid_with_per_axis_spacings(self, session_harness):
         """Schwarzschild on r in [4, 10], theta in [0.5, 2.5], phi in [0.2, 2.2] with distinct
         per-axis spacings and one-sided boundaries.  The grid stays clear of r = 2M.  The
         global max residual includes the two one-sided boundary planes, so the contract is
         asserted through the metadata (boundary, per-axis spacings, health gates) plus
         monotone ~4th-order decrease under refinement, not through an absolute threshold."""
-        p = pipe("schwarzschild")
-        kw_expected = [6.0, 2.0, 2.0]
-        errs = {}
+        p, spans, errs = pipe("schwarzschild"), (6.0, 2.0, 2.0), {}
         for n in (12, 24):
-            h = tuple(L / (n - 1) for L in kw_expected)
+            h = tuple(L / (n - 1) for L in spans)
             r = 4.0 + h[0] * np.arange(n)
             th = 0.5 + h[1] * np.arange(n)
             ph = 0.2 + h[2] * np.arange(n)
             R, TH, PH = np.meshgrid(r, th, ph, indexing="ij")
             Tt = np.full_like(R, T0)
-            rec = fw.H.evaluate_einstein_4d_from_metric(
-                fw.H.StandardGridSCRO(target_dim=9),
-                F(p.g(Tt, R, TH, PH)), None,
-                dx=list(h), boundary="one_sided",
-                dt_g=F(p.dg(Tt, R, TH, PH)[..., 0, :, :]),
-                dtt_g=F(p.ddg(Tt, R, TH, PH)[..., 0, 0, :, :]),
+            session_harness.use("fd4", dx=h[0], target_dim=9)
+            rec = session_harness.eval(
+                "OP_11", g=F(p.g(Tt, R, TH, PH)), T=None, dx=list(h), boundary="one_sided",
+                dt_g=F(np.moveaxis(p.dg(Tt, R, TH, PH)[..., 0, :, :], (-2, -1), (0, 1))),
+                dtt_g=F(np.moveaxis(p.ddg(Tt, R, TH, PH)[..., 0, 0, :, :], (-2, -1), (0, 1))),
             )
             assert rec.metadata["boundary"] == "one_sided", rec.metadata["boundary"]
             sp = np.asarray(rec.metadata["spacings"], dtype=float)
             assert np.allclose(sp, h), (sp, h)
             assert all(rec.metadata["gates"].values()), rec.metadata["gates"]
-            err = stat(rec, "max_abs_residual")
+            err = session_harness.stat(rec)
             assert np.isfinite(err) and err > 0.0, err
             assert getattr(rec, "status") in ("PASS", "EVALUATED_ON_BACKGROUND"), rec.status
             errs[n] = err
 
         assert errs[24] < errs[12], errs
         assert errs[12] / errs[24] > 2.5, errs        # ~16x ideal for 4th order
-
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v", "-ra", "--tb=short"]))

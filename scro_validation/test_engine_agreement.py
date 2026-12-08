@@ -59,8 +59,10 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from ._utils import inverse_metric
-from .harness import SCROHarness
+from server.scro_harness_core import (
+    SCROHarness,
+    inverse_metric,
+)
 
 ENGINES = ("FourierSpectralSCRO", "StandardGridSCRO", "HighOrderFD6SCRO")
 FD_ENGINES = ("StandardGridSCRO", "HighOrderFD6SCRO")
@@ -75,11 +77,9 @@ DESIGN_ORDER = {
 
 AMP = 0.1
 
-
 # ==============================================================================================
 # Exact reference, numpy only
 # ==============================================================================================
-
 
 def exact_conformal_ricci(n: int) -> tuple[np.ndarray, np.ndarray, float]:
     """Exact R_ij for gamma_ij = psi^4 delta_ij, psi = 1 + A cos x cos y.
@@ -122,7 +122,6 @@ def exact_conformal_ricci(n: int) -> tuple[np.ndarray, np.ndarray, float]:
         gamma[a, a] = psi**4
     return R, gamma, dx
 
-
 def diagonal_metric(psi: np.ndarray) -> np.ndarray:
     """gamma_ij = psi^4 delta_ij as an explicit (3, 3, *shape) array.
 
@@ -135,7 +134,6 @@ def diagonal_metric(psi: np.ndarray) -> np.ndarray:
     for a in range(3):
         gamma[a, a] = psi**4
     return gamma
-
 
 def ricci_errors(harness: SCROHarness, name: str, n: int) -> dict[str, float]:
     R_exact, gamma, dx = exact_conformal_ricci(n)
@@ -156,11 +154,9 @@ def ricci_errors(harness: SCROHarness, name: str, n: int) -> dict[str, float]:
         "scale": scale,
     }
 
-
 # ==============================================================================================
 # 1. Non-vacuity guards: the reference must be able to fail
 # ==============================================================================================
-
 
 @pytest.mark.parametrize("n", [16, 48])
 def test_reference_offdiagonal_is_not_negligible(n: int) -> None:
@@ -177,7 +173,6 @@ def test_reference_offdiagonal_is_not_negligible(n: int) -> None:
         f"(max {offdiag:.3e}); the off-diagonal tests would be vacuous"
     )
 
-
 @pytest.mark.parametrize("n", [16, 48])
 def test_reference_curvature_is_nonuniform_and_sign_changing(n: int) -> None:
     """A second non-vacuity guard: the target is neither zero nor constant.
@@ -193,14 +188,11 @@ def test_reference_curvature_is_nonuniform_and_sign_changing(n: int) -> None:
         assert float(np.ptp(R[a, a])) > 0.1
     assert float(np.max(np.abs(R))) > 0.1
 
-
 # ==============================================================================================
 # 2. Curvature agreement, graded per scheme
 # ==============================================================================================
 
-
 SPECTRAL_RESOLVED_FROM = 24
-
 
 @pytest.mark.parametrize("n", [r for r in RESOLUTIONS if r >= SPECTRAL_RESOLVED_FROM])
 def test_fourier_spectral_ricci_is_exact_to_roundoff_once_resolved(
@@ -223,7 +215,6 @@ def test_fourier_spectral_ricci_is_exact_to_roundoff_once_resolved(
     err = ricci_errors(harness, "FourierSpectralSCRO", n)
     assert err["max_rel"] < 1e-10, err
 
-
 def test_fourier_spectral_ricci_converges_faster_than_any_stencil(harness: SCROHarness) -> None:
     """The aliasing range is exponential, not algebraic -- which is the real claim.
 
@@ -241,7 +232,6 @@ def test_fourier_spectral_ricci_converges_faster_than_any_stencil(harness: SCROH
     assert rate > DESIGN_ORDER["HighOrderFD6SCRO"], (
         f"spectral rate {rate:.2f} is not faster than an FD6 stencil"
     )
-
 
 @pytest.mark.parametrize("name", FD_ENGINES)
 def test_finite_difference_ricci_converges_at_design_order(
@@ -266,7 +256,6 @@ def test_finite_difference_ricci_converges_at_design_order(
         f"{name}: observed tail convergence rate {tail_rate:.2f}, design order {order}"
     )
 
-
 @pytest.mark.parametrize("name", ENGINES)
 @pytest.mark.parametrize("n", [16, 48])
 def test_offdiagonal_ricci_matches_the_exact_value(
@@ -282,7 +271,6 @@ def test_offdiagonal_ricci_matches_the_exact_value(
     err = ricci_errors(harness, name, n)
     assert err["offdiag_max_abs"] <= 1e-2 * err["scale"], err
 
-
 @pytest.mark.parametrize("n", [16, 32])
 def test_fourier_spectral_ricci_tensor_is_symmetric_to_roundoff(
     harness: SCROHarness, n: int
@@ -293,7 +281,6 @@ def test_fourier_spectral_ricci_tensor_is_symmetric_to_roundoff(
     h.use("FourierSpectralSCRO", dx=dx)
     R = np.asarray(h.ricci3(gamma), dtype=float)
     assert float(np.max(np.abs(R - np.swapaxes(R, 0, 1)))) < 1e-9
-
 
 @pytest.mark.parametrize("name", FD_ENGINES)
 @pytest.mark.parametrize("n", [16, 32])
@@ -319,11 +306,9 @@ def test_finite_difference_ricci_tensor_is_symmetric_to_stencil_error(
     # error terms, so the ratio is O(1) and only the O(1) bound is checkable.
     assert asym <= err, (asym, err)
 
-
 # ==============================================================================================
 # 3. The third spatial axis is exercised, not stamped out
 # ==============================================================================================
-
 
 def test_ricci_on_a_field_varying_in_all_three_axes(harness: SCROHarness) -> None:
     """A psi that genuinely depends on z, checked against the same closed form.
@@ -396,11 +381,9 @@ def test_ricci_on_a_field_varying_in_all_three_axes(harness: SCROHarness) -> Non
     R_2d_calc = np.asarray(h.ricci3(gamma_2d), dtype=float)
     assert not np.allclose(R_spec[2, 2], R_2d_calc[2, 2])
 
-
 # ==============================================================================================
 # 4. Flat space is a control, never the main test
 # ==============================================================================================
-
 
 @pytest.mark.parametrize("name", ENGINES)
 def test_flat_metric_gives_zero_ricci_in_every_engine(
@@ -421,14 +404,12 @@ def test_flat_metric_gives_zero_ricci_in_every_engine(
     R = np.asarray(h.ricci3(gamma), dtype=float)
     assert float(np.max(np.abs(R))) < 1e-9
 
-
 # ==============================================================================================
 # 5. The Hamiltonian constraint: metric trace and a doubly-contracted K
 # ==============================================================================================
 #
 # ``evaluate_hamiltonian_from_fields`` returns a summary record, not a field: the
 # comparable quantity is ``max_abs_residual`` against the reference's ``max |H|``.
-
 
 def test_hamiltonian_uses_the_metric_trace_not_the_coordinate_trace(
     harness: SCROHarness,
@@ -455,7 +436,6 @@ def test_hamiltonian_uses_the_metric_trace_not_the_coordinate_trace(
     # cannot be satisfied by it.
     coordinate_trace = float(np.max(np.abs(np.trace(R_exact, axis1=0, axis2=1))))
     assert abs(coordinate_trace - expected) > 0.1 * expected
-
 
 def test_hamiltonian_k_contraction_uses_two_inverse_metrics(harness: SCROHarness) -> None:
     """``K_ij K^ij`` is ``Tr(gamma^-1 K gamma^-1 K)``, not ``Tr(gamma^-1 K K)``.
@@ -505,7 +485,6 @@ def test_hamiltonian_k_contraction_uses_two_inverse_metrics(harness: SCROHarness
         f"harness residual {reported} matches the singly-inverted contraction "
         f"{singly}; the two-inverse-metric value is {correct}"
     )
-
 
 @pytest.mark.parametrize("name", ENGINES)
 def test_hamiltonian_agrees_across_all_three_engines(

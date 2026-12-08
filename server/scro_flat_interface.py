@@ -23,12 +23,27 @@ import datetime as _dt
 import importlib.util
 import inspect
 import os
+import re
 import sys
 import threading
 import warnings
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
+
+#: The canonical slot is keyed by the *file*, not by whichever name imported it, so a
+#: plain ``import server.scro_flat_interface`` and a path-based load of the same file
+#: resolve to one module object -- and therefore one ``_ENGINE_POOL``.
+_CANONICAL_NAME = "_scro_file_" + re.sub(r"\W", "_", os.path.abspath(__file__))
+if __name__ != _CANONICAL_NAME:
+    _canonical = sys.modules.get(_CANONICAL_NAME)
+    if _canonical is not None and getattr(_canonical, "__file__", None) == os.path.abspath(__file__):
+        # A path loader already executed this file; hand its objects to this name so
+        # both spellings share state instead of minting a second pool.
+        sys.modules[__name__] = _canonical
+        globals().update(_canonical.__dict__)
+    else:
+        sys.modules[_CANONICAL_NAME] = sys.modules[__name__]
 
 
 # ==================================================================================================
@@ -42,6 +57,55 @@ _CURV4D_CACHE: Dict[str, Any] = {}
 _ENGINE_POOL: Dict[str, Any] = {}
 _POOL_LOCK = threading.Lock()
 
+#: Registry name -> module registry entry, so repeated path loads share one module
+#: object instead of minting a fresh copy (and a fresh engine pool) each time.
+_MODULE_REGISTRY: Dict[str, Any] = {}
+
+
+def canonical_module_name(path: str) -> str:
+    """Deterministic ``sys.modules`` key for a module loaded by file path.
+
+    Every loader (the flat interface, ``SCROHarness.flat`` and the GraphQL server)
+    derives the same name, so the first one to run wins and the rest adopt it --
+    which is what keeps them sharing a single ``_ENGINE_POOL``.
+    """
+    return "_scro_file_" + re.sub(r"\W", "_", os.path.abspath(path))
+
+
+def adopt_loaded_module(path: str, attribute: str = "scro_flat_call") -> Any:
+    """Return an already-imported module for ``path``, or ``None``."""
+    target = os.path.abspath(path)
+    mod = sys.modules.get(canonical_module_name(path))
+    if mod is not None and getattr(mod, "__file__", None) == target:
+        return mod
+    for mod in list(sys.modules.values()):
+        if getattr(mod, "__file__", None) == target and hasattr(mod, attribute):
+            return mod
+    return None
+
+
+def _load_module(registry_name: str, path: str) -> Any:
+    """Load ``path`` once, reusing any already-imported copy of the file."""
+    existing = _MODULE_REGISTRY.get(registry_name)
+    if existing is not None and getattr(existing, "__file__", None) == path:
+        return existing
+    # Another loader (e.g. SCROHarness.flat) may have registered a module for this
+    # path under a different name; adopt it rather than executing the file twice.
+    mod = adopt_loaded_module(path)
+    if mod is None:
+        # A plain ``import`` of the same file may have landed under a package name
+        # that has not touched ``sys.modules`` yet in this process; check by file.
+        spec = importlib.util.spec_from_file_location(canonical_module_name(path), path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Cannot load {path!r}")
+        mod = sys.modules.get(spec.name)
+        if mod is None:
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = mod
+            spec.loader.exec_module(mod)
+    _MODULE_REGISTRY[registry_name] = mod
+    return mod
+
 
 def _load_harness(harness_path: Optional[str] = None) -> Any:
     path = os.path.abspath(
@@ -54,12 +118,19 @@ def _load_harness(harness_path: Optional[str] = None) -> Any:
     parent = os.path.dirname(path)
     if parent not in sys.path:
         sys.path.insert(0, parent)
-    spec = importlib.util.spec_from_file_location("_scro_harness_ext", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot load scro_harness from {path!r}")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
+    # Prefer the plain package import so callers and the validation suites share one
+    # ``scro_harness`` instance; fall back to a path load for relocated harnesses.
+    mod = None
+    if path == os.path.abspath(os.path.join(_DEFAULT_DIR, "scro_harness.py")):
+        try:
+            import scro_harness as mod  # noqa: PLC0415 - resolved after sys.path bootstrap
+        except ImportError:
+            mod = None
+        else:
+            if os.path.abspath(mod.__file__) != path:
+                mod = None
+    if mod is None:
+        mod = _load_module("_scro_harness_ext", path)
     _HARNESS_CACHE[path] = mod
     return mod
 
@@ -72,12 +143,7 @@ def _load_curvature_4d(harness_path: Optional[str] = None) -> Optional[Any]:
         return None
     if path in _CURV4D_CACHE:
         return _CURV4D_CACHE[path]
-    spec = importlib.util.spec_from_file_location("_scro_curvature_4d_ext", path)
-    if spec is None or spec.loader is None:
-        return None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
+    mod = _load_module("_scro_curvature_4d_ext", path)
     _CURV4D_CACHE[path] = mod
     return mod
 
@@ -410,7 +476,7 @@ def _parse_today(val: Any) -> Optional[_dt.date]:
 # 4. Operation Specs & Dispatch Table
 # ==================================================================================================
 
-from scro_validation._registry import (
+from server.scro_harness_core import (
     CLASSICAL_WRAPPERS,
     FIELD_ENTRYPOINTS,
     KEY_ALIASES,

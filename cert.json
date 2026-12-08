@@ -25,10 +25,10 @@
   },
   "artifacts": {
     "libscro.dylib": "d8160245e502b4b5ef65a81efc9a8c6c970f5b6fd22dc90834aec86bea035150",
-    "scro_harness.py": "8542f6ecd2daff05d3527f0b89e05413f56c4b095ac75485406446b16cf7a4a4"
+    "scro_harness.py": "a1a3d6f12038d5a4c552c70d57c7260165395fbaf99d12d0751e306b9b2b5516"
   },
-  "certificate_sha256": "c0c3111d05b5785502422f6a5d5168c5ebb286b900059114e3c110df94519eca",
-  "generated_utc": "2026-12-08T11:59:13Z",
+  "certificate_sha256": "6b452f6de50d7f54c7ab9b7f2fa80c50824f51e7fd9676ce8c91d6dc5fc17d0c",
+  "generated_utc": "2026-12-08T12:54:06Z",
   "library_self_check": {
     "fd4_max_error": 3.0930005782137115e-06,
     "max_self_bures_distance": 0.0,
@@ -42,7 +42,7 @@
     "expired_today": false,
     "expires_utc": "2027-06-01"
   },
-  "passed": false,
+  "passed": true,
   "platform": {
     "machine": "darwin",
     "python": "3.14.10"
@@ -2465,21 +2465,21 @@
     },
     {
       "file": "scro_validation/test_einstein_validation.py",
-      "name": "scro_validation/test_einstein_validation.py::TestOP11Curvature4D::test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme[StandardGridICRO]",
+      "name": "scro_validation/test_einstein_validation.py::TestOP11Curvature4D::test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme[fd4]",
       "outcome": "passed",
       "reason": "",
       "suite": "einstein_validation"
     },
     {
       "file": "scro_validation/test_einstein_validation.py",
-      "name": "scro_validation/test_einstein_validation.py::TestOP11Curvature4D::test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme[HighOrderFD6ICRO]",
+      "name": "scro_validation/test_einstein_validation.py::TestOP11Curvature4D::test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme[fd6]",
       "outcome": "passed",
       "reason": "",
       "suite": "einstein_validation"
     },
     {
       "file": "scro_validation/test_einstein_validation.py",
-      "name": "scro_validation/test_einstein_validation.py::TestOP11Curvature4D::test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme[FourierSpectralICRO]",
+      "name": "scro_validation/test_einstein_validation.py::TestOP11Curvature4D::test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme[fft]",
       "outcome": "passed",
       "reason": "",
       "suite": "einstein_validation"
@@ -2528,14 +2528,14 @@
     },
     {
       "file": "scro_validation/test_einstein_validation.py",
-      "name": "scro_validation/test_einstein_validation.py::TestOP11Curvature4D::test_residual_converges_at_the_design_order_of_each_stencil[StandardGridICRO-4.0]",
+      "name": "scro_validation/test_einstein_validation.py::TestOP11Curvature4D::test_residual_converges_at_the_design_order_of_each_stencil[fd4-4.0]",
       "outcome": "passed",
       "reason": "",
       "suite": "einstein_validation"
     },
     {
       "file": "scro_validation/test_einstein_validation.py",
-      "name": "scro_validation/test_einstein_validation.py::TestOP11Curvature4D::test_residual_converges_at_the_design_order_of_each_stencil[HighOrderFD6ICRO-6.0]",
+      "name": "scro_validation/test_einstein_validation.py::TestOP11Curvature4D::test_residual_converges_at_the_design_order_of_each_stencil[fd6-6.0]",
       "outcome": "passed",
       "reason": "",
       "suite": "einstein_validation"
@@ -2581,6 +2581,335 @@
       "outcome": "passed",
       "reason": "",
       "suite": "einstein_validation"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_dahlberg_steps2_to5_dynamic_residual_converges_at_stencil_order",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_hamiltonian_k_contraction_uses_two_inverse_metrics",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_hamiltonian_uses_the_metric_trace_not_the_coordinate_trace",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme[fd4]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme[fd6]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme[fft]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_hso_encapsulation_exposes_only_a_sanitised_record",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_all_four_health_gates_pass_on_exact_vacuum_metrics[flat_disguised]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_all_four_health_gates_pass_on_exact_vacuum_metrics[gauge_wave]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_spectral_scheme_drives_the_residual_to_round_off_on_vacuum",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_disguised_flat_residual_is_fd4_truncation_not_error",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_both_christoffel_derivative_methods_agree_in_magnitude",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_residual_converges_at_the_design_order_of_each_stencil[fd4-4.0]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_residual_converges_at_the_design_order_of_each_stencil[fd6-6.0]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_spectral_engine_converges_exponentially",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_status_reports_background_when_residual_is_macroscopic",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_non_finite_metric_is_rejected_rather_than_silently_zeroed",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_passing_calls_do_not_accumulate_diagnostics",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_matter_source_is_coupled_through_op11",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOP11Curvature4D::test_curved_off_origin_one_sided_grid_with_per_axis_spacings",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_op01_and_op02_vanish_on_new_physical_solutions[kerr_bl]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_op01_and_op02_vanish_on_new_physical_solutions[schw_pg]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_op01_and_op02_vanish_on_new_physical_solutions[rn]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_op01_and_op02_vanish_on_new_physical_solutions[flrw_stiff]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_op01_and_op02_vanish_on_new_physical_solutions[flrw_rad]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_op01_and_op02_vanish_on_new_physical_solutions[pp_vac]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_op01_and_op02_vanish_on_new_physical_solutions[pp_null]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_op02_trace_term_matters_on_stiff_fluid_but_not_on_traceless_sources",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_constraint_violating_source_is_reported_with_predicted_magnitude[energy_density]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_constraint_violating_source_is_reported_with_predicted_magnitude[momentum_density]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_residual_is_zero_in_every_chart_of_the_same_vacuum_geometry",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::TestOperatorBridge::test_harness_exposes_the_einstein_operator_surface",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_coupled_block_union_vanishes_only_when_both_are_satisfied",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_flrw_trace_reversed_evolution_vanishes_on_solution",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_klein_gordon_responds_to_the_potential_gradient",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_plasma_boundary_sheath_isolates_the_boundary",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_op01_gate_rejects_a_broken_source[half_coupling]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_op01_gate_rejects_a_broken_source[packed_layout]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_op01_gate_rejects_a_dropped_constraint_term[energy_density]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_op01_gate_rejects_a_dropped_constraint_term[momentum_density]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_op02_trace_gate_rejects_a_zeroed_trace",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_hamiltonian_gate_rejects_a_coordinate_trace",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_hamiltonian_gate_rejects_a_once_contracted_K",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_op10_gate_is_multiplicative",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_klein_gordon_coupling_gate",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_op11_offdiagonal_gate",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
+    },
+    {
+      "file": "scro_validation/test_harness_discriminating.py",
+      "name": "scro_validation/test_harness_discriminating.py::test_op11_evolution_gate",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_discriminating"
     },
     {
       "file": "tests/test_harness_cli.py",
@@ -4557,199 +4886,501 @@
       "suite": "harness_unit_tests"
     },
     {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:153",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:171#2",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:180#3",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:190#4",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:200#5",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:205#6",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:226#7",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:231#8",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:237#9",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:256#10",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:262#11",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:269#12",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:274#13",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:280#14",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:285#15",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:290#16",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:304#17",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:314#18",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:340#19",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:347#20",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:356#21",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:366#22",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:377#23",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:388#24",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
-      "file": "tests/test_harness_selftest.py",
-      "name": "tests/test_harness_selftest.py:516#25",
-      "outcome": "skipped",
-      "reason": "nested self-test run: the certificate comes from the outer process",
-      "suite": "harness_unit_tests"
-    },
-    {
       "file": "tests/test_validation_suite.py",
       "name": "tests/test_validation_suite.py::test_the_validation_package_passes_in_isolation",
-      "outcome": "failed",
+      "outcome": "passed",
       "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:154",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:173#2",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:189#3",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:198#4",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:208#5",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:218#6",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:223#7",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:244#8",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:249#9",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:255#10",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:275#11",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:281#12",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:288#13",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:293#14",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:299#15",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:304#16",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:309#17",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:323#18",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:333#19",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:359#20",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:366#21",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:375#22",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:385#23",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:396#24",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:407#25",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_harness_selftest.py",
+      "name": "tests/test_harness_selftest.py:535#26",
+      "outcome": "skipped",
+      "reason": "nested self-test run: the certificate comes from the outer process",
       "suite": "harness_unit_tests"
     }
   ],
+  "requirements_coverage": {
+    "boundaries_covered": [
+      "one_sided",
+      "periodic"
+    ],
+    "boundaries_missing": [],
+    "calls": 999,
+    "complete": true,
+    "operators_covered": [
+      "COMPUTE_SECOND_DERIVATIVE",
+      "COMPUTE_SPATIAL_DERIVATIVE",
+      "OP_01_EINSTEIN_FIELD",
+      "OP_02_TRACE_REVERSED_RICCI",
+      "OP_03_ADM_HAMILTONIAN_CONSTRAINT",
+      "OP_04_ADM_MOMENTUM_CONSTRAINT",
+      "OP_05_ADM_KINEMATIC_EVOLUTION",
+      "OP_06_ADM_EXTRINSIC_EVOLUTION",
+      "OP_07_STRESS_ENERGY_CONSERVATION",
+      "OP_08_Z4_AUXILIARY_CONSTRAINT",
+      "OP_09_MATTER_EULER_LAGRANGE",
+      "OP_10_BOUNDARY_LOCALIZED_RESIDUAL",
+      "OP_11_CURVATURE_4D_RESIDUAL",
+      "OP_COUPLED_ADM_BLOCK_UNION",
+      "RICCI_TENSOR"
+    ],
+    "operators_missing": [],
+    "per_operator": {
+      "COMPUTE_SECOND_DERIVATIVE": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 38,
+        "non_finite": 0,
+        "raw_ids": [
+          "compute_second_derivative"
+        ],
+        "schemes": [
+          "FD4"
+        ],
+        "statuses": [
+          "DERIVED"
+        ]
+      },
+      "COMPUTE_SPATIAL_DERIVATIVE": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 464,
+        "non_finite": 0,
+        "raw_ids": [
+          "compute_spatial_derivative"
+        ],
+        "schemes": [
+          "FD4"
+        ],
+        "statuses": [
+          "DERIVED"
+        ]
+      },
+      "OP_01_EINSTEIN_FIELD": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 60,
+        "non_finite": 0,
+        "raw_ids": [
+          "OP_01_EINSTEIN_FIELD"
+        ],
+        "schemes": [
+          "FD4"
+        ],
+        "statuses": [
+          "EVALUATED_ON_BACKGROUND",
+          "PASS"
+        ]
+      },
+      "OP_02_TRACE_REVERSED_RICCI": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 44,
+        "non_finite": 0,
+        "raw_ids": [
+          "OP_02_TRACE_REVERSED_RICCI"
+        ],
+        "schemes": [
+          "FD4"
+        ],
+        "statuses": [
+          "EVALUATED_ON_BACKGROUND",
+          "PASS"
+        ]
+      },
+      "OP_03_ADM_HAMILTONIAN_CONSTRAINT": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 65,
+        "non_finite": 0,
+        "raw_ids": [
+          "OP_03_ADM_HAMILTONIAN_CONSTRAINT"
+        ],
+        "schemes": [
+          "FD4",
+          "FD6",
+          "FFT"
+        ],
+        "statuses": [
+          "EVALUATED_ON_BACKGROUND",
+          "PASS"
+        ]
+      },
+      "OP_04_ADM_MOMENTUM_CONSTRAINT": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 16,
+        "non_finite": 0,
+        "raw_ids": [
+          "OP_04_ADM_MOMENTUM_CONSTRAINT"
+        ],
+        "schemes": [
+          "FD4",
+          "FD6",
+          "FFT"
+        ],
+        "statuses": [
+          "EVALUATED_ON_BACKGROUND",
+          "PASS"
+        ]
+      },
+      "OP_05_ADM_KINEMATIC_EVOLUTION": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 6,
+        "non_finite": 0,
+        "raw_ids": [
+          "OP_05_ADM_KINEMATIC_EVOLUTION"
+        ],
+        "schemes": [
+          "FD4"
+        ],
+        "statuses": [
+          "PASS"
+        ]
+      },
+      "OP_06_ADM_EXTRINSIC_EVOLUTION": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 2,
+        "non_finite": 0,
+        "raw_ids": [
+          "OP_06_ADM_EXTRINSIC_EVOLUTION"
+        ],
+        "schemes": [
+          "FD4"
+        ],
+        "statuses": [
+          "PASS"
+        ]
+      },
+      "OP_07_STRESS_ENERGY_CONSERVATION": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 14,
+        "non_finite": 0,
+        "raw_ids": [
+          "OP_07_STRESS_ENERGY_CONSERVATION"
+        ],
+        "schemes": [
+          "FD4",
+          "FD6",
+          "FFT"
+        ],
+        "statuses": [
+          "EVALUATED_ON_BACKGROUND",
+          "PASS"
+        ]
+      },
+      "OP_08_Z4_AUXILIARY_CONSTRAINT": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 18,
+        "non_finite": 0,
+        "raw_ids": [
+          "OP_08_Z4_AUXILIARY_CONSTRAINT"
+        ],
+        "schemes": [
+          "FD4"
+        ],
+        "statuses": [
+          "EVALUATED_ON_BACKGROUND",
+          "PASS"
+        ]
+      },
+      "OP_09_MATTER_EULER_LAGRANGE": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 18,
+        "non_finite": 0,
+        "raw_ids": [
+          "OP_09_MATTER_EULER_LAGRANGE"
+        ],
+        "schemes": [
+          "FD4"
+        ],
+        "statuses": [
+          "EVALUATED_ON_BACKGROUND",
+          "PASS"
+        ]
+      },
+      "OP_10_BOUNDARY_LOCALIZED_RESIDUAL": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 18,
+        "non_finite": 0,
+        "raw_ids": [
+          "OP_10_BOUNDARY_LOCALIZED_RESIDUAL"
+        ],
+        "schemes": [
+          "FD4"
+        ],
+        "statuses": [
+          "PASS"
+        ]
+      },
+      "OP_11_CURVATURE_4D_RESIDUAL": {
+        "boundaries": [
+          "one_sided",
+          "periodic"
+        ],
+        "calls": 138,
+        "non_finite": 4,
+        "raw_ids": [
+          "OP_11_CURVATURE_4D_RESIDUAL"
+        ],
+        "schemes": [
+          "FD4",
+          "FD6",
+          "FFT"
+        ],
+        "statuses": [
+          "EVALUATED_ON_BACKGROUND",
+          "PASS"
+        ]
+      },
+      "OP_COUPLED_ADM_BLOCK_UNION": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 28,
+        "non_finite": 0,
+        "raw_ids": [
+          "OP_14"
+        ],
+        "schemes": [
+          "FD4"
+        ],
+        "statuses": [
+          "PASS"
+        ]
+      },
+      "RICCI_TENSOR": {
+        "boundaries": [
+          "-"
+        ],
+        "calls": 70,
+        "non_finite": 0,
+        "raw_ids": [
+          "ricci_tensor"
+        ],
+        "schemes": [
+          "FD4",
+          "FD6",
+          "FFT"
+        ],
+        "statuses": [
+          "DERIVED"
+        ]
+      }
+    },
+    "schemes_covered": [
+      "FD4",
+      "FD6",
+      "FFT"
+    ],
+    "schemes_missing": []
+  },
   "schema": "scro-validation-cert/2",
   "suite_sources": {
     "scro_validation/__init__.py": "431a5a76a4f2e878f4612ab3d480014edaa8ba19283f29e1e6c660de42223d69",
-    "scro_validation/conftest.py": "ae14574987c465bc8bd534cd851ca7c3d762ff19d5961545241c273ae5485f52",
-    "scro_validation/test_dahlberg_plasma_validation.py": "1101ac2097cf55fc7801aca53bf210ce95f24e76f3dc48f0d28a7739c7641d0b",
-    "scro_validation/test_einstein_validation.py": "8fc0e5330a02f276884ce813f7b387d77a3d91b6870aeae66671d1f14f63a33b",
+    "scro_validation/conftest.py": "631c8b70af32b47b77798c0221fd55020aec7298cbbae0ae54969342aecdb429",
+    "scro_validation/test_dahlberg_plasma_validation.py": "2a142941a7c90f59975570d00e73f2e0eb19128c8c65f4b61f8994a4c21102c6",
+    "scro_validation/test_einstein_validation.py": "6f93478f41d28a242e0c5d4502b07723d15fa8d2196bbf948307539641a858b5",
+    "scro_validation/test_harness_discriminating.py": "6bc038ef35db659500b461b4f5be2505411d992664e12ed8b4d8045e00053934",
     "scro_validation/test_historical_validation.py": "ff66495261b9406563b816ff2a65967fc6f88ebd520df42ca5234b3a7414e33d",
-    "scro_validation/test_independent_validation.py": "09ce885bd08b85f6345b8ce6c6fd8ff0f73344942f35997e5884883d4403d654",
-    "scro_validation/test_literature_crossvalidation.py": "aebb18aa9cd5822e661f6b8e69c2c5c0dbd306039e684acb499b7f72e9fbfc97",
-    "scro_validation/test_present_validation.py": "65e8e0a2b0d0c19ede21778fabfdb8b17301c7f9afd6784432ad36b47b85e054",
-    "scro_validation/test_symbolic_equations.py": "12920f610ee99cba7ec387d76330a3b0886b4c99311874940d6df4b8f212b874",
+    "scro_validation/test_independent_validation.py": "ecf0e6b013a98f87d8a84ebbd9d2c09c1d82b3d27ee27c0d2d6018f373d40671",
+    "scro_validation/test_literature_crossvalidation.py": "6a4ff901da992b5139bfea8edd56222d0e3de0b52a55c0cbfaf16c5b381542c4",
+    "scro_validation/test_present_validation.py": "566f00237407075eadf91bfc9e95cc479905af7047f20befb06c8e15a6aacc41",
+    "scro_validation/test_symbolic_equations.py": "2a6d6ab474de3ba468c3e3f5d522083420272f9acc3632ad3688875ea3d9c84e",
     "tests/conftest.py": "85f22dc126b393a625f3a9f64e6c7f733461252b57733cdd2edf28591180422b",
     "tests/test_harness_cli.py": "c765aed4a4b73348c5fe973a203e3cce4a00285c6850b72de54087d8c96baa69",
     "tests/test_harness_edges.py": "27e1baf5ca6f618e4f98fb1168be7b55645560d6a3875d26c3adc050957fb8d4",
@@ -4757,8 +5388,8 @@
     "tests/test_harness_fields.py": "7578c76d5b5c2bfcc3d0895eab275c70a7c753512d2bf4642d1c0cf3d4b9c10f",
     "tests/test_harness_loading.py": "5291f95524f999765606894f7db650fd77481c5296f3cee6ff52ef284be5a389",
     "tests/test_harness_operators.py": "ea77f1a42949f50520b8f802f2302250e60adf3c402457fcc3da41b4bff02136",
-    "tests/test_harness_selftest.py": "a8ecb74e1151b1c6ed6da1ab8fa009e6b89ec7d994e68b48727f8b5661e34603",
-    "tests/test_validation_harness.py": "55f117d7a0378eb53d58104bbb13aa5f5ea8295a9b2b79b1af9faa3d022c6f86",
+    "tests/test_harness_selftest.py": "206969b1f3c813321c5458c4fa932c0a810ba3e985ba6600d3e858ae1b165b90",
+    "tests/test_validation_harness.py": "4d2db611d7df6066a24b8a5ffbe6cbb65ba2f864c56603e051905d1ec8157a2a",
     "tests/test_validation_suite.py": "a04bbeef58d982b4a31a53444f6ca18115aff92c7b0696c089eededceb466acd"
   },
   "suites": [
@@ -4766,7 +5397,7 @@
       "counts": {
         "passed": 66
       },
-      "duration_s": 0.286,
+      "duration_s": 0.304,
       "failed": false,
       "modules": [
         "scro_validation.test_historical_validation"
@@ -4781,7 +5412,7 @@
         "passed": 40,
         "xfailed": 2
       },
-      "duration_s": 0.359,
+      "duration_s": 0.382,
       "failed": false,
       "modules": [
         "scro_validation.test_present_validation"
@@ -4789,13 +5420,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "present_validation",
-      "summary": "======================== 40 passed, 2 xfailed in 0.13s ========================="
+      "summary": "======================== 40 passed, 2 xfailed in 0.14s ========================="
     },
     {
       "counts": {
         "passed": 92
       },
-      "duration_s": 0.968,
+      "duration_s": 0.977,
       "failed": false,
       "modules": [
         "scro_validation.test_independent_validation"
@@ -4810,7 +5441,7 @@
         "passed": 5,
         "xfailed": 1
       },
-      "duration_s": 0.475,
+      "duration_s": 0.472,
       "failed": false,
       "modules": [
         "scro_validation.test_dahlberg_plasma_validation"
@@ -4818,13 +5449,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "dahlberg_plasma_validation",
-      "summary": "========================= 5 passed, 1 xfailed in 0.22s ========================="
+      "summary": "========================= 5 passed, 1 xfailed in 0.23s ========================="
     },
     {
       "counts": {
         "passed": 16
       },
-      "duration_s": 4.695,
+      "duration_s": 4.597,
       "failed": false,
       "modules": [
         "scro_validation.test_literature_crossvalidation"
@@ -4832,13 +5463,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "literature_crossvalidation",
-      "summary": "============================== 16 passed in 4.44s =============================="
+      "summary": "============================== 16 passed in 4.36s =============================="
     },
     {
       "counts": {
         "passed": 7
       },
-      "duration_s": 1.23,
+      "duration_s": 1.12,
       "failed": false,
       "modules": [
         "scro_validation.test_symbolic_equations"
@@ -4846,13 +5477,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "symbolic_equations",
-      "summary": "============================== 7 passed in 0.91s ==============================="
+      "summary": "============================== 7 passed in 0.80s ==============================="
     },
     {
       "counts": {
         "passed": 133
       },
-      "duration_s": 13.029,
+      "duration_s": 10.141,
       "failed": false,
       "modules": [
         "scro_validation.test_einstein_validation"
@@ -4860,16 +5491,29 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "einstein_validation",
-      "summary": "============================= 133 passed in 12.66s ============================="
+      "summary": "============================= 133 passed in 9.82s =============================="
     },
     {
       "counts": {
-        "failed": 1,
-        "passed": 282,
-        "skipped": 25
+        "passed": 47
       },
-      "duration_s": 26.125,
-      "failed": true,
+      "duration_s": 4.896,
+      "failed": false,
+      "modules": [
+        "scro_validation.test_harness_discriminating"
+      ],
+      "returncode": 0,
+      "stderr_tail": [],
+      "suite": "harness_discriminating",
+      "summary": "============================== 47 passed in 4.55s =============================="
+    },
+    {
+      "counts": {
+        "passed": 283,
+        "skipped": 26
+      },
+      "duration_s": 26.186,
+      "failed": false,
       "modules": [
         "tests.test_harness_cli",
         "tests.test_harness_edges",
@@ -4881,15 +5525,15 @@
         "tests.test_validation_harness",
         "tests.test_validation_suite"
       ],
-      "returncode": 1,
+      "returncode": 0,
       "stderr_tail": [],
       "suite": "harness_unit_tests",
-      "summary": "=========== 1 failed, 282 passed, 25 skipped, 1 deselected in 25.85s ==========="
+      "summary": "================ 283 passed, 26 skipped, 1 deselected in 25.92s ================"
     }
   ],
   "totals": {
-    "suites": 8,
-    "tests_failed": 1,
-    "tests_passed": 641
+    "suites": 9,
+    "tests_failed": 0,
+    "tests_passed": 689
   }
 }
