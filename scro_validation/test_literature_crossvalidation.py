@@ -27,14 +27,18 @@ import math
 import numpy as np
 import pytest
 
-from . import SCRO
+from .harness import SCROHarness
 
-INNER = (slice(4, -4),) * 3
 K_Z = 2.0 * math.pi
 
 
-def _engine(n: int, length: float = 1.0):
-    return SCRO.StandardGridSCRO(dx=length / n, target_dim=9, emit_self_check_warnings=False)
+# Trim the four-point FD halo from every spatial axis; tensor axes are untouched.
+interior = (Ellipsis, slice(4, -4), slice(4, -4), slice(4, -4))
+
+
+def _use(harness: SCROHarness, n: int, length: float = 1.0):
+    """Select the FD4 engine on an ``n^3`` lattice of extent ``length``."""
+    return harness.use("StandardGridSCRO", dx=length / n)
 
 
 def _grid(n: int) -> np.ndarray:
@@ -51,17 +55,13 @@ def _metric_1d(n: int, g00: np.ndarray, g11: np.ndarray) -> np.ndarray:
     return g
 
 
-def _scalar_curvature(icro, gamma: np.ndarray) -> np.ndarray:
-    """R_3 = gamma^{ij} R_ij, exactly as ``evaluate_hamiltonian_from_fields`` builds it."""
-    inv = SCRO._inverse_metric(gamma)
-    return np.einsum("ij...,ij...->...", inv, icro.ricci_tensor(gamma, icro.get_grid_spacing()))
 
 
 # =====================================================================================
 # BABIUC -- shifted gauge wave
 # =====================================================================================
 
-def test_babiuc_gauge_wave_residual_is_grid_converged_and_quadratic() -> None:
+def test_babiuc_gauge_wave_residual_is_grid_converged_and_quadratic(harness: SCROHarness) -> None:
     """Babiuc et al. gauge-wave testbed: the residual is resolved and scales like A^2.
 
     For ``gamma = diag(1+H, 1-H, 1)`` with ``H = A sin(kz)`` the linearised Hamiltonian
@@ -76,44 +76,44 @@ def test_babiuc_gauge_wave_residual_is_grid_converged_and_quadratic() -> None:
     amplitude = 1e-3
     residuals = []
     for n in (32, 48, 64):
-        icro = _engine(n)
+        icro = _use(harness, n)
         z = _grid(n)
         H = amplitude * np.sin(K_Z * z)
         gamma = _metric_1d(n, 1.0 + H, 1.0 - H)
-        residuals.append(float(np.abs(_scalar_curvature(icro, gamma)[INNER]).max()))
+        residuals.append(float(np.abs(harness.ricci_scalar3(gamma)[interior]).max()))
 
     spread = (max(residuals) - min(residuals)) / max(residuals)
     assert spread < 1e-2, f"residual still drifting with resolution: {residuals}"
 
-    icro = _engine(32)
+    icro = _use(harness, 32)
     z = _grid(32)
     scaled = []
     for a in (1e-3, 1e-4):
         H = a * np.sin(K_Z * z)
-        peak = float(np.abs(_scalar_curvature(icro, _metric_1d(32, 1.0 + H, 1.0 - H))[INNER]).max())
+        peak = float(np.abs(harness.ricci_scalar3(_metric_1d(32, 1.0 + H, 1.0 - H))[interior]).max())
         scaled.append(peak / a ** 2)
     assert scaled[0] == pytest.approx(scaled[1], rel=1e-2), (
         f"gauge-wave residual is not quadratic in A: R/A^2 = {scaled[0]:.6e} then {scaled[1]:.6e}"
     )
 
 
-def test_babiuc_flat_slice_has_no_constraint_violation() -> None:
+def test_babiuc_flat_slice_has_no_constraint_violation(harness: SCROHarness) -> None:
     """Reverse direction: with A = 0 the slice is flat and the residual must be exactly 0.
 
     A stencil that emitted truncation noise on a constant field would fail here while
     still passing the refinement gate above.
     """
-    icro = _engine(32)
+    icro = _use(harness, 32)
     ones = np.ones((32, 32, 32))
     flat = _metric_1d(32, ones, ones)
-    assert float(np.abs(_scalar_curvature(icro, flat)[INNER]).max()) == pytest.approx(0.0, abs=1e-12)
+    assert float(np.abs(harness.ricci_scalar3(flat)[interior]).max()) == pytest.approx(0.0, abs=1e-12)
 
 
 # =====================================================================================
 # TEUKOLSKY -- quadratic Isaacson leakage
 # =====================================================================================
 
-def test_teukolsky_isaacson_leakage_is_quadratic_in_amplitude() -> None:
+def test_teukolsky_isaacson_leakage_is_quadratic_in_amplitude(harness: SCROHarness) -> None:
     """Teukolsky / Isaacson: a gravitational wave back-reacts at O(A^2), never at O(A).
 
     This is the sharpest statement in the file.  For ``gamma = diag(1+H, 1-H, 1)`` with
@@ -126,37 +126,37 @@ def test_teukolsky_isaacson_leakage_is_quadratic_in_amplitude() -> None:
     ``A^2 k^2``.  That is the Isaacson stress-energy scaling.
     """
     n = 64
-    icro = _engine(n)
+    icro = _use(harness, n)
     z = _grid(n)
     for amplitude in (1e-2, 1e-3, 1e-4):
         H = amplitude * np.sin(K_Z * z)
         gamma = _metric_1d(n, 1.0 + H, 1.0 - H)
-        measured = _scalar_curvature(icro, gamma)
+        measured = harness.ricci_scalar3(gamma)
 
         predicted = (amplitude ** 2 * K_Z ** 2 / 2.0) * (3.0 - 7.0 * np.sin(K_Z * z) ** 2)
-        scale = float(np.abs(measured[INNER]).max())
-        rel = float(np.abs(measured[INNER] - predicted[INNER]).max() / scale)
+        scale = float(np.abs(measured[interior]).max())
+        rel = float(np.abs(measured[interior] - predicted[interior]).max() / scale)
         assert rel < 1e-3, f"A={amplitude:g}: leakage departs from the O(A^2) law by {rel:.2e}"
 
-        scaled = measured[INNER] / (amplitude ** 2 * K_Z ** 2)
+        scaled = measured[interior] / (amplitude ** 2 * K_Z ** 2)
         assert float(scaled.min()) == pytest.approx(-2.0, abs=5e-3)
         assert float(scaled.max()) == pytest.approx(1.5, abs=5e-3)
 
 
-def test_teukolsky_leakage_has_no_linear_contamination() -> None:
+def test_teukolsky_leakage_has_no_linear_contamination(harness: SCROHarness) -> None:
     """Reverse direction: the linear term must be absent, not merely small.
 
     A constant ``R(A) / A^2`` as ``A`` shrinks by a decade directly rejects any O(A)
     contamination: were a linear term present the ratio would grow tenfold.
     """
     n = 64
-    icro = _engine(n)
+    icro = _use(harness, n)
     z = _grid(n)
     normalised = []
     for amplitude in (1e-2, 1e-3):
         H = amplitude * np.sin(K_Z * z)
         gamma = _metric_1d(n, 1.0 + H, 1.0 - H)
-        peak = float(np.abs(_scalar_curvature(icro, gamma)[INNER]).max())
+        peak = float(np.abs(harness.ricci_scalar3(gamma)[interior]).max())
         normalised.append(peak / (amplitude ** 2 * K_Z ** 2))
 
     assert normalised[0] == pytest.approx(normalised[1], rel=1e-3), (
@@ -168,14 +168,14 @@ def test_teukolsky_leakage_has_no_linear_contamination() -> None:
 # BONA -- Z4 constraint damping
 # =====================================================================================
 
-def test_bona_z4_constraint_vanishes_on_a_clean_slice() -> None:
+def test_bona_z4_constraint_vanishes_on_a_clean_slice(harness: SCROHarness) -> None:
     """Forward direction: a vanishing Z_mu means the slice satisfies every constraint."""
-    icro = _engine(16)
+    icro = _use(harness, 16)
     zero = np.zeros((4, 16, 16, 16))
-    assert icro.swi_op_08_z4_auxiliary_constraint(zero).max_abs_residual == pytest.approx(0.0)
+    assert harness.eval("OP_08", Z4=zero).max_abs_residual == pytest.approx(0.0)
 
 
-def test_bona_z4_kappa_channels_are_orthogonal_and_linear() -> None:
+def test_bona_z4_kappa_channels_are_orthogonal_and_linear(harness: SCROHarness) -> None:
     """Reverse direction: the kappa_1 (theta) and kappa_2 (Z_i) sectors must not mix.
 
     ``kappa_1`` multiplies the temporal component and ``kappa_2`` the spatial components.
@@ -184,22 +184,22 @@ def test_bona_z4_kappa_channels_are_orthogonal_and_linear() -> None:
     ABI does let us verify is the structure those coefficients depend on: the two channels
     are independently weighted, the norm is even, and it is homogeneous of degree one.
     """
-    icro = _engine(8)
+    icro = _use(harness, 8)
     shape = (8, 8, 8)
     temporal_only = np.zeros((4,) + shape)
     temporal_only[0] = 0.25
     spatial_only = np.zeros((4,) + shape)
     spatial_only[1:] = 0.25
 
-    r_t = icro.swi_op_08_z4_auxiliary_constraint(temporal_only).max_abs_residual
-    r_s = icro.swi_op_08_z4_auxiliary_constraint(spatial_only).max_abs_residual
+    r_t = harness.eval("OP_08", Z4=temporal_only).max_abs_residual
+    r_s = harness.eval("OP_08", Z4=spatial_only).max_abs_residual
     assert r_t == pytest.approx(0.25)
     assert r_s == pytest.approx(0.25)
 
-    both = icro.swi_op_08_z4_auxiliary_constraint(temporal_only + spatial_only).max_abs_residual
+    both = harness.eval("OP_08", Z4=temporal_only + spatial_only).max_abs_residual
     assert both == pytest.approx(max(r_t, r_s))
-    assert icro.swi_op_08_z4_auxiliary_constraint(-temporal_only).max_abs_residual == pytest.approx(r_t)
-    assert icro.swi_op_08_z4_auxiliary_constraint(2.0 * temporal_only).max_abs_residual == pytest.approx(2.0 * r_t)
+    assert harness.eval("OP_08", Z4=-temporal_only).max_abs_residual == pytest.approx(r_t)
+    assert harness.eval("OP_08", Z4=2.0 * temporal_only).max_abs_residual == pytest.approx(2.0 * r_t)
 
 
 # =====================================================================================
@@ -302,7 +302,7 @@ def test_tov_sound_speed_controls_the_relativistic_correction() -> None:
 # DAHLBERG -- plasma, unforced envelope div B and C-infinity forcing
 # =====================================================================================
 
-def test_dahlberg_dispersion_relation_is_exact() -> None:
+def test_dahlberg_dispersion_relation_is_exact(harness: SCROHarness) -> None:
     """Forward direction: ``omega^2 = omega_p^2 + c^2 k^2`` must hold as an identity.
 
     Dahlberg's step 6 reads the plasma dispersion relation off the measured fields.  The
@@ -326,7 +326,7 @@ def test_dahlberg_dispersion_relation_is_exact() -> None:
         carrier = np.cos(K_Z * z)
 
         inner = (slice(4, -4),) * 3
-        deriv = _engine(n).compute_spatial_derivative(e_field, 2, dx)[inner]
+        deriv = harness.d1(e_field, 2, dx=dx)[inner]
         carrier_inner = carrier[inner]
         mask = np.abs(carrier_inner) > 0.5
         k_measured = float(np.median(np.abs(deriv[mask] / carrier_inner[mask])))
@@ -352,7 +352,7 @@ def test_dahlberg_dispersion_rejects_a_wrong_plasma_frequency() -> None:
     assert abs(wrong - omega_exact) / omega_exact > 1e-3
 
 
-def test_dahlberg_unforced_envelope_has_zero_divergence_adm_and_boundary() -> None:
+def test_dahlberg_unforced_envelope_has_zero_divergence_adm_and_boundary(harness: SCROHarness) -> None:
     """Forward direction: an unforced envelope must carry no magnetic monopoles.
 
     The ``E`` field is a transverse plane wave, so ``div E = 0`` and ``div B = 0``; a
@@ -363,23 +363,23 @@ def test_dahlberg_unforced_envelope_has_zero_divergence_adm_and_boundary() -> No
     """
     n = 64
     dx = 1.0 / n
-    icro = _engine(n)
+    icro = _use(harness, n)
     z = _grid(n)
     zeros = np.zeros((n, n, n))
 
     E = np.stack([zeros, np.sin(K_Z * z), zeros])
     B = np.stack([-np.sin(K_Z * z), zeros, zeros])
-    div_B = (icro.compute_spatial_derivative(B[0], 0, dx)
-             + icro.compute_spatial_derivative(B[1], 1, dx)
-             + icro.compute_spatial_derivative(B[2], 2, dx))
-    div_E = (icro.compute_spatial_derivative(E[0], 0, dx)
-             + icro.compute_spatial_derivative(E[1], 1, dx)
-             + icro.compute_spatial_derivative(E[2], 2, dx))
-    assert float(np.abs(div_B[INNER]).max()) == pytest.approx(0.0, abs=1e-10)
-    assert float(np.abs(div_E[INNER]).max()) == pytest.approx(0.0, abs=1e-10)
+    div_B = (harness.d1(B[0], 0, dx=dx)
+             + harness.d1(B[1], 1, dx=dx)
+             + harness.d1(B[2], 2, dx=dx))
+    div_E = (harness.d1(E[0], 0, dx=dx)
+             + harness.d1(E[1], 1, dx=dx)
+             + harness.d1(E[2], 2, dx=dx))
+    assert float(np.abs(div_B[interior]).max()) == pytest.approx(0.0, abs=1e-10)
+    assert float(np.abs(div_E[interior]).max()) == pytest.approx(0.0, abs=1e-10)
 
 
-def test_dahlberg_c_infinity_manufactured_forcing_is_recovered() -> None:
+def test_dahlberg_c_infinity_manufactured_forcing_is_recovered(harness: SCROHarness) -> None:
     """Reverse direction: a C-infinity source must be reproduced, not smoothed away.
 
     ``B_z = exp(-1/(1-(2z-1)^2))`` (bump, compactly supported on ``(0, 1)``) has a
@@ -388,7 +388,7 @@ def test_dahlberg_c_infinity_manufactured_forcing_is_recovered() -> None:
     """
     n = 64
     dx = 1.0 / n
-    icro = _engine(n)
+    icro = _use(harness, n)
     x = np.linspace(0.0, 1.0, n, endpoint=False)
     z = np.broadcast_to(x[None, None, :], (n, n, n))
 
@@ -399,7 +399,7 @@ def test_dahlberg_c_infinity_manufactured_forcing_is_recovered() -> None:
     dbump = np.where(inside, bump * (-4.0 * s / denom ** 2), 0.0)
 
     B = np.stack([np.zeros((n, n, n)), np.zeros((n, n, n)), bump])
-    div_B = icro.compute_spatial_derivative(B[2], 2, dx)
+    div_B = harness.d1(B[2], 2, dx=dx)
 
     # The manufactured field is smooth only on its open support; the clipped shoulders are
     # C^0 and every stencil straddling them is legitimately inaccurate.  Restrict the
@@ -414,18 +414,18 @@ def test_dahlberg_c_infinity_manufactured_forcing_is_recovered() -> None:
 # PRETORIUS -- Hamiltonian convergence rate Q_R
 # =====================================================================================
 
-def _hamiltonian_peak(amplitude: float, n: int) -> float:
-    icro = _engine(n)
+def _hamiltonian_peak(harness: SCROHarness, amplitude: float, n: int) -> float:
+    _use(harness, n)
     x = np.linspace(0.0, 1.0, n, endpoint=False)
     z = np.broadcast_to(x[None, None, :], (n, n, n))
     H = amplitude * np.sin(K_Z * z)
     gamma = _metric_1d(n, 1.0 + H, 1.0 - H)
     K = np.zeros((3, 3, n, n, n))
-    record = SCRO.evaluate_hamiltonian_from_fields(icro, gamma, K)
+    record = harness.from_fields("hamiltonian", gamma=gamma, K=K)
     return float(np.abs(record.max_abs_residual))
 
 
-def test_pretorius_hamiltonian_convergence_rate_is_stencil_order() -> None:
+def test_pretorius_hamiltonian_convergence_rate_is_stencil_order(harness: SCROHarness) -> None:
     """Pretorius: the Hamiltonian residual convergence order Q_R must equal the stencil order.
 
     ``Q_R = log2(||R_h|| / ||R_{h/2}||)`` is the standard Pretorius convergence diagnostic.
@@ -434,14 +434,14 @@ def test_pretorius_hamiltonian_convergence_rate_is_stencil_order() -> None:
     ``Q_R`` is measured on the *field* rather than on the residual itself -- refining the
     lattice must leave the published value stationary, which is the same statement.
     """
-    coarsen, fine = _hamiltonian_peak(1e-3, 32), _hamiltonian_peak(1e-3, 64)
+    coarsen, fine = _hamiltonian_peak(harness, 1e-3, 32), _hamiltonian_peak(harness, 1e-3, 64)
     drift = abs(fine - coarsen) / coarsen
     assert drift < 1e-3, (
         f"Hamiltonian residual not resolved: {coarsen!r} at n=32 vs {fine!r} at n=64"
     )
 
 
-def test_pretorius_hamiltonian_rate_rejects_a_wrong_amplitude_scaling() -> None:
+def test_pretorius_hamiltonian_rate_rejects_a_wrong_amplitude_scaling(harness: SCROHarness) -> None:
     """Reverse direction: ``Q_R`` is only meaningful if the residual tracks the true law.
 
     Pretorius' diagnostic is used to *convict* a wrong implementation.  Here we confirm it
@@ -450,7 +450,7 @@ def test_pretorius_hamiltonian_rate_rejects_a_wrong_amplitude_scaling() -> None:
     ``A`` must be rejected, while the correct one is accepted.
     """
     amplitude = 1e-3
-    measured = _hamiltonian_peak(amplitude, 64)
+    measured = _hamiltonian_peak(harness, amplitude, 64)
     exact_peak = float(np.abs((amplitude ** 2 * K_Z ** 2 / 2.0) * (3.0 - 7.0 * np.sin(
         np.linspace(0.0, 2.0 * math.pi, 4096)
     ) ** 2)).max())
@@ -465,7 +465,7 @@ def test_pretorius_hamiltonian_rate_rejects_a_wrong_amplitude_scaling() -> None:
         )
 
 
-def test_pretorius_zeta_p_exponent_requires_a_scalar_curvature_channel() -> None:
+def test_pretorius_zeta_p_exponent_requires_a_scalar_curvature_channel(harness: SCROHarness) -> None:
     """NOTE: the ``zeta_p`` exponent is not observable through this ABI.
 
     Pretorius defines ``zeta_p`` from the *spectral* content of the constraint violation.
@@ -474,11 +474,11 @@ def test_pretorius_zeta_p_exponent_requires_a_scalar_curvature_channel() -> None
     is that the scalar channel carries enough structure for the exponent to be defined at
     all -- the residual must not be a single non-zero mode.
     """
-    icro = _engine(64)
+    icro = _use(harness, 64)
     x = np.linspace(0.0, 1.0, 64, endpoint=False)
     z = np.broadcast_to(x[None, None, :], (64, 64, 64))
     H = 1e-3 * np.sin(K_Z * z)
     gamma = _metric_1d(64, 1.0 + H, 1.0 - H)
-    profile = _scalar_curvature(icro, gamma)
+    profile = harness.ricci_scalar3(gamma)
     assert abs(profile).max() > 0.0
     assert len(np.unique(np.round(profile, 12))) > 2, "residual collapsed to a constant mode"

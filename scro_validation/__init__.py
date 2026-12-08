@@ -23,6 +23,11 @@ The four suites divide as:
 ``symbolic_equations``      exact SymPy algebra of the equations typeset in
                             ``docs/main.tex`` (stencils, safe RMS, ADM
                             kinematic/extrinsic blocks and their cross-Jacobian)
+``engine_agreement``        the three schemes against a closed-form Ricci tensor
+                            written out in the test file itself: no engine, no
+                            harness helper and no FFT contributes to the
+                            reference, so an error shared by all three cannot
+                            hide in it
 """
 from __future__ import annotations
 
@@ -57,7 +62,7 @@ EXPECTED_SYMBOLS = {
     "scro_engine_clone", "scro_engine_free", "scro_engine_grid_spacing",
     "scro_engine_new", "scro_free_string", "scro_last_error_code",
     "scro_last_error_message", "scro_licence_is_expired", "scro_run_self_check",
-    "scro_swi_op",
+    "scro_swi_op", "scro_swi_op_11",
 }
 
 

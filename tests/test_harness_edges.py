@@ -140,29 +140,22 @@ def test_the_cli_reports_caught_self_check_warnings(capsys):
     assert "Self-Check Warnings" in out
 
 
-# ---- extrinsic residual matter path --------------------------------------------------
+# ---- OP_11 matter source path ---------------------------------------------------------
 
-def test_adm_extrinsic_residual_accepts_a_matter_source():
+def test_op_11_accepts_a_matter_source():
     engine = SCRO.StandardGridSCRO(dx=0.1)
     n = 6
-    gamma = np.zeros((3, 3, n, n, n))
-    for i in range(3):
-        gamma[i, i] = 1.0
-    K = np.zeros((3, 3, n, n, n))
-    alpha = np.ones((n, n, n))
-    clean = engine.adm_extrinsic_residual(gamma, K, alpha, 0.1)
-    sourced = engine.adm_extrinsic_residual(gamma, K, alpha, 0.1, matter=np.ones((3, 3, n, n, n)))
-    assert np.all(clean == 0.0)
-    assert not np.all(sourced == 0.0)
+    g = np.zeros((4, 4, n, n, n))
+    for i in range(4):
+        g[i, i] = -1.0 if i == 0 else 1.0
+    clean = engine.swi_op_11_curvature_4d_residual(g)
+    sourced = engine.swi_op_11_curvature_4d_residual(g, T_munu=np.full((4, 4, n, n, n), 0.05))
+    assert clean.max_abs_residual == 0.0
+    assert sourced.max_abs_residual > 1.0
 
 
 # ---- licence gate precedes argument validation (lines 283-295) ------------------------
 
-@pytest.mark.parametrize(
-    "kwargs",
-    [{"target_dim": 0}, {"registry_max": 0}, {"target_dim": -4}, {"registry_max": -4}],
-    ids=["target_dim-zero", "registry_max-zero", "target_dim-neg", "registry_max-neg"],
-)
 def _expiring_library(monkeypatch, expired: bool):
     real = SCRO._lib()
     members = {name: getattr(real, name) for name in dir(real) if not name.startswith("_")}

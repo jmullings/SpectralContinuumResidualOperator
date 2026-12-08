@@ -31,11 +31,11 @@ Command line:
     python scro_harness.py                             # demo + direct self-check banner
     python scro_harness.py --self-test                 # run every validation suite -> cert.json
 
-``--self-test`` executes the seven shipped suites --
+``--self-test`` executes the eight shipped suites --
 ``scro_validation/test_historical_validation.py``, ``test_present_validation.py``,
 ``test_independent_validation.py``, ``test_dahlberg_plasma_validation.py``,
-``test_literature_crossvalidation.py``, ``test_symbolic_equations.py`` and the harness unit
-tests in ``tests/`` -- and emits a certificate
+``test_literature_crossvalidation.py``, ``test_symbolic_equations.py``,
+``test_einstein_validation.py`` and the harness unit tests in ``tests/`` -- and emits a certificate
 whose ``certificate_sha256`` covers the ABI, the licence window, the SHA-256 of the binary, of this
 harness and of every suite source, plus the per-suite pass counts.  It exits non-zero if any suite
 fails, so it is usable as a CI gate.
@@ -56,10 +56,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import warnings
 from ctypes import c_char_p, c_double, c_int, c_int32, c_int64, c_uint32, c_void_p, POINTER
 from dataclasses import dataclass, field
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any, Dict, List, Literal, Optional, Tuple, cast
 
 import numpy as np
@@ -130,6 +131,13 @@ def _load() -> ctypes.CDLL:
     lib.scro_engine_grid_spacing.restype = c_double
     lib.scro_swi_op.argtypes = [c_void_p, c_int, POINTER(_CArray), c_int64]
     lib.scro_swi_op.restype = c_void_p
+    # OP_11 is a dedicated entry point rather than a ``scro_swi_op`` code.  Nine arguments:
+    # (handle, g_munu, T_munu, dt_g, dtt_g, spacings[n_dx], n_dx, boundary, method).
+    # The native code dereferences all four tensor pointers, so none may be NULL: omitted
+    # derivatives are materialised as zero arrays by the wrapper below, not passed as NULL.
+    lib.scro_swi_op_11.argtypes = [c_void_p, POINTER(_CArray), POINTER(_CArray), POINTER(_CArray),
+                                   POINTER(_CArray), POINTER(c_double), c_int64, c_int, c_int]
+    lib.scro_swi_op_11.restype = c_void_p
     lib.scro_diff_tool.argtypes = [c_void_p, c_int, POINTER(_CArray), c_int64, c_int64, c_double]
     lib.scro_diff_tool.restype = c_void_p
     lib.scro_array_ndim.argtypes = [c_void_p]
@@ -239,6 +247,19 @@ def _require_ndarray(op: str, **fields: Any) -> None:
     for name, arr in fields.items():
         if arr is None or isinstance(arr, (str, bytes)) or not isinstance(arr, np.ndarray):
             raise TypeError(f"{op}: argument '{name}' must be an ndarray, got {type(arr).__name__}")
+
+
+# OP_11's FFI takes its boundary condition and derivative method as ``c_int`` discriminants.
+_OP11_BOUNDARY = {"periodic": 0, "one_sided": 1}
+_OP11_METHOD = {"direct": 0, "chain_rule": 1}
+
+
+def _lookup_choice(what: str, value: str, table: Dict[str, int], default: str) -> int:
+    """Map a user-facing spelling onto its FFI discriminant, with a helpful message otherwise."""
+    key = str(default if value is None else value).strip().lower()
+    if key not in table:
+        raise ValueError(f"{what}: expected one of {sorted(table)}, got {value!r}")
+    return table[key]
 
 
 def _take_array(ptr: Optional[int]) -> np.ndarray:
@@ -376,22 +397,13 @@ class AbstractSCRO:
     def lapse_hessian(self, alpha: np.ndarray, gamma: np.ndarray, dx: float) -> np.ndarray:
         return self._diff(5, [np.asarray(alpha, dtype=float), np.asarray(gamma, dtype=float)], 0, dx)
 
-    def adm_extrinsic_residual(
-        self, gamma: np.ndarray, K: np.ndarray, alpha: np.ndarray, dx: float,
-        matter: Optional[np.ndarray] = None,
-    ) -> np.ndarray:
-        arrays = [np.asarray(gamma, dtype=float), np.asarray(K, dtype=float), np.asarray(alpha, dtype=float)]
-        if matter is not None:
-            arrays.append(np.asarray(matter, dtype=float))
-        return self._diff(6, arrays, 0, dx)
-
     # ---- latent geometry (token-only) --------------------------------------------------------
     def compare_latent_states(self, token_a: str, token_b: str) -> Dict[str, float]:
         """Compares two registered HSO states by opaque token without exposing matrices."""
         ptr = _lib().scro_compare_latent_states(self._h, str(token_a).encode(), str(token_b).encode())
         return cast(Dict[str, float], json.loads(_take_string(ptr)))
 
-    # ---- THE 10 SWI-OPERATOR METHODS ---------------------------------------------------------
+    # ---- THE 11 SWI-OPERATOR METHODS (+ coupled ADM union) ---------------------------------------------------------
     def swi_op_01_einstein_field(self, G_munu: np.ndarray, T_munu: np.ndarray) -> SCROResidualRecord:
         _require_ndarray("OP_01", G_munu=G_munu, T_munu=T_munu)
         return self._op(1, G_munu, T_munu)
@@ -445,6 +457,65 @@ class AbstractSCRO:
                                               inner_residual: np.ndarray | float) -> SCROResidualRecord:
         # OP_10 has no array contract in the original: the gate is broadcast against the residual.
         return self._op(10, np.asarray(compact_gate, dtype=float), np.asarray(inner_residual, dtype=float))
+
+    def swi_op_11_curvature_4d_residual(self, g_munu: np.ndarray, T_munu: Optional[np.ndarray] = None,
+                                        dx: Optional[float | Sequence[float]] = None,
+                                        dt_g: Optional[np.ndarray] = None,
+                                        dtt_g: Optional[np.ndarray] = None,
+                                        boundary: str = "periodic",
+                                        method: str = "direct") -> SCROResidualRecord:
+        r"""OP_11: G_munu - 8 pi T_munu with G built from the discrete 4D curvature stack.
+
+        ``g_munu`` has shape ``(4, 4) + grid`` on a uniform grid of 3 spatial or 4 spacetime
+        dimensions; ``T_munu`` defaults to zero.  ``dx`` is the uniform spacing (scalar) or an
+        explicit per-axis spacing sequence; the engine's own grid spacing is used when omitted.
+
+        ``dt_g``/``dtt_g`` are the first and second time derivatives of the spatial slices; when
+        omitted they are supplied as zero arrays, which selects the static (time-independent)
+        residual.  ``boundary`` is ``"periodic"`` or ``"one_sided"``; ``method`` is
+        ``"direct"`` or ``"chain_rule"`` for the Christoffel derivative.
+        """
+        _require_ndarray("OP_11", g_munu=g_munu)
+        g = np.asarray(g_munu, dtype=float)
+        T = np.zeros_like(g) if T_munu is None else np.asarray(T_munu, dtype=float)
+        _require_ndarray("OP_11", T_munu=T)
+        grid = list(g.shape[2:])
+        spacings = self._op11_spacings(dx, len(grid))
+        n_dx = len(spacings)
+
+        b = _lookup_choice("OP_11 boundary", boundary, _OP11_BOUNDARY, "periodic")
+        m = _lookup_choice("OP_11 method", method, _OP11_METHOD, "direct")
+
+        # The native entry point dereferences all four tensor pointers, so an omitted derivative is
+        # materialised as a zero array of the metric's shape rather than passed as NULL.
+        arrays = [g, T]
+        dtc = np.zeros_like(g) if dt_g is None else np.asarray(dt_g, dtype=float)
+        dttc = np.zeros_like(g) if dtt_g is None else np.asarray(dtt_g, dtype=float)
+        arrays.extend([dtc, dttc])
+        pack = _ArrayPack(arrays)
+        sp = (c_double * n_dx)(*spacings)
+        raw = json.loads(_take_string(
+            _lib().scro_swi_op_11(self._h, ctypes.byref(pack.views[0]), ctypes.byref(pack.views[1]),
+                                  ctypes.byref(pack.views[2]), ctypes.byref(pack.views[3]),
+                                  sp, n_dx, b, m)))
+        self._emit_events(raw.pop("emitted_warnings", []))
+        return SCROResidualRecord(**raw)
+
+    def _op11_spacings(self, dx: Any, ndim: int) -> List[float]:
+        """Normalise ``dx`` to one finite positive spacing per grid axis."""
+        if dx is None:
+            dx = self.get_grid_spacing()
+        if np.isscalar(dx):
+            out = [float(dx)] * ndim if ndim else [float(dx)]
+        else:
+            out = [float(v) for v in np.asarray(dx, dtype=float).ravel()]
+            if len(out) == 1:
+                out = out * ndim
+            elif len(out) != ndim:
+                raise ValueError(f"OP_11: dx has {len(out)} entries but the grid has {ndim} axes")
+        if not all(np.isfinite(v) and v > 0.0 for v in out):
+            raise ValueError(f"OP_11: spacings must be finite and positive, got {out}")
+        return out
 
     def swi_op_coupled_adm_block_union(self, res_kinematic_sym: np.ndarray, res_extrinsic_sym: np.ndarray) -> SCROResidualRecord:
         _require_ndarray("OP_14", res_kinematic_sym=res_kinematic_sym, res_extrinsic_sym=res_extrinsic_sym)
@@ -501,7 +572,7 @@ def evaluate_hamiltonian_from_fields(
     gamma_inv = _inverse_metric(gamma)
     R_3 = np.einsum("ij...,ij...->...", gamma_inv, icro.ricci_tensor(gamma, dx))
     K_trace = np.einsum("ij...,ij...->...", gamma_inv, K)
-    K_contract = np.einsum("ij...,jk...,ki...->...", K, gamma_inv, K)
+    K_contract = np.einsum("ij...,jk...,kl...,li...->...", gamma_inv, K, gamma_inv, K)
     rho = np.zeros_like(R_3) if rho_adm is None else np.asarray(rho_adm, dtype=float)
     return icro.swi_op_03_adm_hamiltonian_constraint(R_3, K_trace, K_contract, rho)
 
@@ -589,10 +660,9 @@ def evaluate_adm_system_from_fields(
     dx = float(icro.get_grid_spacing() if dx is None else dx)
     ham = evaluate_hamiltonian_from_fields(icro, gamma, K, rho_adm, dx)
     mom = evaluate_momentum_from_fields(icro, gamma, K, None, dx)
-    E_ij = icro.adm_extrinsic_residual(gamma, K, np.asarray(alpha, dtype=float), dx)
     evo = icro.swi_op_05_adm_kinematic_evolution(
         -2.0 * np.asarray(alpha, dtype=float)[None, None] * K,
-        np.zeros_like(E_ij),
+        np.zeros_like(K),
         np.asarray(alpha, dtype=float),
         K,
     )
@@ -616,6 +686,21 @@ def evaluate_einstein_vacuum_field(icro: AbstractSCRO, G_munu: np.ndarray) -> SC
 def evaluate_einstein_matter_coupling(icro: AbstractSCRO, G_munu: np.ndarray, T_munu: np.ndarray) -> SCROResidualRecord:
     """2. Evaluates full coupled Einstein-matter system: G_munu - 8*pi*T_munu = 0."""
     return icro.swi_op_01_einstein_field(G_munu, T_munu)
+
+
+def evaluate_einstein_4d_from_metric(
+    icro: AbstractSCRO, g_munu: np.ndarray, T_munu: Optional[np.ndarray] = None,
+    dx: Optional[float | Sequence[float]] = None, dt_g: Optional[np.ndarray] = None,
+    dtt_g: Optional[np.ndarray] = None, boundary: str = "periodic", method: str = "direct",
+) -> SCROResidualRecord:
+    r"""Evaluates the 4D Einstein equation from the metric alone: G_munu(g) - 8*pi*T_munu = 0.
+
+    Unlike :func:`evaluate_einstein_matter_coupling`, the Einstein tensor is built from the
+    supplied metric by the engine's own derivative stack rather than being handed in.
+    """
+    return icro.swi_op_11_curvature_4d_residual(
+        g_munu, T_munu, dx=dx, dt_g=dt_g, dtt_g=dtt_g, boundary=boundary, method=method,
+    )
 
 
 def evaluate_flrw_trace_reversed_evolution(
@@ -797,10 +882,14 @@ _HARNESS_LABEL = "scro_harness.py"
 _VALIDATION_DIR = os.path.join(_HERE, "scro_validation")
 _EXTRA_SUITE_DIR = os.path.join(_HERE, "tests")
 _CERT_SCHEMA = "scro-validation-cert/2"
+# Handover path for a certificate the driving test process already built; see
+# ``_memoized_certificate``.  Deliberately not written by ``_run_pytest_suite``: a suite
+# subprocess records its own counts, so the memo may only skip a rebuild for an identical census.
+_CERTIFICATE_MEMO = os.path.join(tempfile.gettempdir(), "scro_selftest_certificate.json")
 _UNIT_SUITE = "harness_unit_tests"
 _SUITE_ORDER = ("historical_validation", "present_validation", "independent_validation",
                 "dahlberg_plasma_validation", "literature_crossvalidation",
-                "symbolic_equations", _UNIT_SUITE)
+                "symbolic_equations", "einstein_validation", _UNIT_SUITE)
 # Set in every child pytest process so a certificate built inside one suite cannot recurse into
 # building another certificate (``tests/test_harness_selftest.py`` lives in the unit suite).
 _SELFTEST_ENV = "SCRO_SELFTEST_CHILD"
@@ -1088,6 +1177,78 @@ def _print_reported_tests(entries: Optional[List[Dict[str, Any]]]) -> None:
           f" ({len(entries) - listed} harness unit tests not listed)")
 
 
+def _write_certificate(cert: Dict[str, Any], target: str) -> None:
+    """Delete any previous certificate and write the new one in its place.
+
+    The old file is removed before the new body is serialised so a run can never leave a stale
+    certificate behind; the new body is written to a sibling temporary file and moved into
+    position, so a crash mid-write cannot leave a truncated certificate either.
+    """
+    target = os.path.abspath(target)
+    parent = os.path.dirname(target)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    if os.path.lexists(target):
+        os.remove(target)
+    tmp = f"{target}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(cert, fh, indent=2, sort_keys=True, allow_nan=False)
+            fh.write("\n")
+        os.replace(tmp, target)
+    finally:
+        if os.path.lexists(tmp):
+            os.remove(tmp)
+
+
+def _certificate_census(cert: Dict[str, Any]) -> Dict[str, Any]:
+    """The parts of a certificate a caller of ``--self-test --out`` actually witnesses."""
+    return {
+        "suites": [(s["suite"], s["failed"], sorted(s["counts"].items())) for s in cert["suites"]],
+        "passed": cert.get("passed"),
+        "symbols": list(cert.get("abi", {}).get("symbols", ())),
+        "certificate_sha256": cert.get("certificate_sha256"),
+    }
+
+
+def _load_memoized_certificate() -> Optional[Dict[str, Any]]:
+    """A certificate another pytest process already built in this run, if one was handed over."""
+    try:
+        with open(_CERTIFICATE_MEMO, encoding="utf-8") as fh:
+            cert = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return cert if isinstance(cert, dict) and cert.get("schema") == _CERT_SCHEMA else None
+
+
+def _memoized_certificate(timeout: float = 900.0) -> Dict[str, Any]:
+    """Build the certificate, or reuse an identical one the test process handed over.
+
+    ``tests/test_harness_selftest.py`` drives this CLI, and the CLI must build the certificate, so
+    a bare ``pytest tests`` would certify twice.  The test process stashes the certificate it
+    already built; we reuse it only when our own census matches exactly, otherwise we rebuild.
+    """
+    memo = _load_memoized_certificate()
+    if memo is not None:
+        suites = discover_validation_suites()
+        same_suites = [s[0] for s in _certificate_census(memo)["suites"]] == list(suites)
+        if same_suites and verify_validation_certificate(_CERTIFICATE_MEMO)[0]:
+            _discard_certificate_memo()
+            print("  Reused           : certificate built by this test process "
+                  "(identical suite census)")
+            return memo
+        _discard_certificate_memo()
+    return build_validation_certificate(timeout=timeout)
+
+
+def _discard_certificate_memo() -> None:
+    """Consume the handover so it can only skip one rebuild."""
+    try:
+        os.remove(_CERTIFICATE_MEMO)
+    except OSError:
+        pass
+
+
 def run_self_test(out_path: Optional[str] = None, timeout: float = 900.0,
                   verify_only: bool = False) -> int:
     """``--self-test`` entrypoint. Returns a process exit code."""
@@ -1107,7 +1268,14 @@ def run_self_test(out_path: Optional[str] = None, timeout: float = 900.0,
               f"{'verified' if ok else 'INVALID'}")
         return 0 if ok else 1
 
-    cert = build_validation_certificate(timeout=timeout)
+    # Every run renews the certificate: the previous one is removed up front so an interrupted
+    # run cannot leave a stale certificate that looks current.
+    target = os.path.normpath(out_path or os.path.join(_HERE, "cert.json"))
+    if os.path.lexists(target):
+        os.remove(target)
+        print(f"  Replacing        : {target} (removed previous certificate)")
+
+    cert = _memoized_certificate(timeout=timeout)
     for result in cert["suites"]:
         mark = "✓" if not result["failed"] else "x"
         print(f"  [{mark}] {result['suite']:<24} {result['counts'].get('passed', 0):>4} passed"
@@ -1128,21 +1296,12 @@ def run_self_test(out_path: Optional[str] = None, timeout: float = 900.0,
     print(f"  Certificate hash : {cert['certificate_sha256']}")
 
     target = out_path or os.path.join(_HERE, "cert.json")
-    parent = os.path.dirname(os.path.abspath(target))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-    with open(target, "w", encoding="utf-8") as fh:
-        json.dump(cert, fh, indent=2, sort_keys=True, allow_nan=False)
-        fh.write("\n")
-    print(f"  Written          : {target}")
+    _write_certificate(cert, target)
+    print(f"  Written          : {target} (previous certificate replaced)")
     print("=" * 115)
     return 0 if cert["passed"] else 1
 
 
-if __name__ == "__main__":
-    if "--build" in sys.argv:
-        _build_library()
-        sys.argv.remove("--build")
 def _cli() -> int:
     """Dispatch the command-line switches, defaulting to the demo self-check."""
     argv = list(sys.argv)

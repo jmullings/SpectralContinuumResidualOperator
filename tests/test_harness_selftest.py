@@ -26,17 +26,40 @@ def harness():
     return _load_harness()
 
 
-@pytest.fixture(scope="module")
-def certificate(harness):
-    """A real certificate, built once for the whole module.
+def _memo_path() -> str:
+    """Where a certificate built by another pytest process is handed over.
 
-    ``harness_unit_tests`` includes this very module, so a child pytest process would otherwise
-    build another certificate and recurse without bound.  Inside a child we skip instead; the
-    outer run builds the certificate the child process was started to produce.
+    ``test_cli_self_test_writes_a_verifiable_certificate`` has to drive the real CLI, and the CLI
+    builds the certificate unless it is handed one, so a bare ``pytest tests`` would certify twice
+    and take twice as long.  The outer process stashes its certificate here for the CLI to reuse.
     """
-    if os.environ.get(harness._SELFTEST_ENV) == "1":
+    return _load_harness()._CERTIFICATE_MEMO
+
+
+@pytest.fixture(scope="session")
+def built_certificate():
+    """One real certificate per pytest process, however many tests want it.
+
+    A bare ``pytest tests`` used to certify twice: once here and once through the CLI in
+    ``test_cli_self_test_writes_a_verifiable_certificate``.  Both now share this build.
+    """
+    # ``harness_unit_tests`` includes this very module, so a child pytest process would otherwise
+    # build another certificate and nest without bound.  Skip instead: the outer run builds the
+    # certificate this child process was started to produce.
+    if os.environ.get(_SELFTEST_ENV) == "1":
         pytest.skip("nested self-test run: the certificate comes from the outer process")
-    return harness.build_validation_certificate(timeout=600.0)
+    module = _load_harness()
+    cached = getattr(module, "_SESSION_CERTIFICATE", None)
+    if cached is None:
+        cached = module.build_validation_certificate(timeout=600.0)
+        module._SESSION_CERTIFICATE = cached
+    return cached
+
+
+@pytest.fixture(scope="module")
+def certificate(built_certificate):
+    """A real certificate, built once for the whole module."""
+    return built_certificate
 
 
 def _parse_counts(summary: str) -> dict:
@@ -65,6 +88,7 @@ def test_every_shipped_suite_is_discovered(harness):
         "dahlberg_plasma_validation",
         "literature_crossvalidation",
         "symbolic_equations",
+        "einstein_validation",
         "harness_unit_tests",
     }
     assert all(suites.values())
@@ -74,7 +98,7 @@ def test_discovery_maps_each_validation_suite_onto_one_module(harness):
     suites = harness.discover_validation_suites()
     for label in ("historical_validation", "present_validation", "independent_validation",
                   "dahlberg_plasma_validation", "literature_crossvalidation",
-                  "symbolic_equations"):
+                  "symbolic_equations", "einstein_validation"):
         assert suites[label] == [f"scro_validation.test_{label}"]
 
 
@@ -219,6 +243,7 @@ def test_certificate_reports_every_passing_suite_in_order(certificate):
         "dahlberg_plasma_validation",
         "literature_crossvalidation",
         "symbolic_equations",
+        "einstein_validation",
         "harness_unit_tests",
     ]
     for suite in suites:
@@ -237,7 +262,7 @@ def test_certificate_totals_equal_the_sum_of_the_suites(certificate):
 def test_certificate_abi_block_matches_the_live_library(certificate):
     assert certificate["abi"]["version"] == 1
     assert certificate["abi"]["harness_expected"] == 1
-    assert len(certificate["abi"]["symbols"]) == 17
+    assert len(certificate["abi"]["symbols"]) == 18
     assert all(name.startswith("scro_") for name in certificate["abi"]["symbols"])
 
 
@@ -525,7 +550,23 @@ def _run_cli(*args, timeout=600):
     )
 
 
-def test_cli_self_test_writes_a_verifiable_certificate(tmp_path):
+def _write_certificate_memo(cert: dict) -> str:
+    path = _memo_path()
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(cert, fh)
+    return path
+
+
+def test_cli_self_test_writes_a_verifiable_certificate(tmp_path, built_certificate):
+    # ``_run_cli`` drops the nested-run marker, so inside a suite subprocess this test would start
+    # a fresh ``--self-test`` -> ``harness_unit_tests`` -> ``--self-test`` and recurse without
+    # bound.  ``_run_pytest_suite`` deselects it, but a bare ``pytest tests`` on a child does not.
+    if os.environ.get(_SELFTEST_ENV) == "1":
+        pytest.skip("nested self-test run: CLI recursion disabled inside a child suite")
+    # The CLI must genuinely build the certificate; hand it the one this process already built so
+    # a bare ``pytest tests`` certifies once instead of twice.  ``_run_pytest_suite`` never writes
+    # the memo, so ``--self-test`` always rebuilds from scratch.
+    memo = _write_certificate_memo(built_certificate)
     path = tmp_path / "cli_cert.json"
     done = _run_cli("--self-test", "--out", str(path))
     assert done.returncode == 0, done.stdout + done.stderr
@@ -548,3 +589,50 @@ def test_cli_out_without_a_value_is_a_usage_error():
     done = _run_cli("--self-test", "--out")
     assert done.returncode == 2
     assert "--out requires a path" in done.stderr
+
+
+def test_a_previous_certificate_is_removed_before_the_suites_run(
+    harness, monkeypatch, tmp_path, capsys
+):
+    """A stale certificate must not survive the start of a run, even if the run then fails."""
+    path = tmp_path / "cert.json"
+    path.write_text('{"stale": true}', encoding="utf-8")
+    seen = {}
+
+    def _boom(timeout=900.0):
+        seen["existed_during_build"] = path.exists()
+        raise RuntimeError("build interrupted")
+
+    monkeypatch.setattr(harness, "build_validation_certificate", _boom)
+    with pytest.raises(RuntimeError):
+        harness.run_self_test(out_path=str(path))
+    assert seen["existed_during_build"] is False
+    assert not path.exists()
+    assert "removed previous certificate" in capsys.readouterr().out
+
+
+def test_each_run_replaces_rather_than_appends_to_the_certificate(
+    harness, monkeypatch, tmp_path
+):
+    path = tmp_path / "cert.json"
+    marker = "2026-12-08T10:14:17Z"
+
+    path.write_text('{"generated_at_utc": "%s"}' % marker, encoding="utf-8")
+    monkeypatch.setattr(harness, "build_validation_certificate", lambda timeout=900.0: dict(_FAILING_CERT))
+    harness.run_self_test(out_path=str(path))
+    first = json.loads(path.read_text(encoding="utf-8"))
+    assert "stale" not in json.dumps(first)
+
+    harness.run_self_test(out_path=str(path))
+    second = json.loads(path.read_text(encoding="utf-8"))
+    assert second == first
+    assert [p.name for p in tmp_path.iterdir()] == ["cert.json"]
+
+
+def test_verify_does_not_delete_the_certificate(harness, tmp_path):
+    """--verify is read-only: it must leave the certificate in place on both outcomes."""
+    path = tmp_path / "cert.json"
+    assert harness.run_self_test(out_path=str(path), verify_only=True) == 2
+    path.write_text("{}", encoding="utf-8")
+    harness.run_self_test(out_path=str(path), verify_only=True)
+    assert path.exists()

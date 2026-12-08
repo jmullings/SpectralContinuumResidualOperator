@@ -559,11 +559,12 @@ def test_a_linear_lapse_has_a_vanishing_hessian(engine: SCRO.AbstractSCRO) -> No
     assert np.max(np.abs(_interior(hess))) < 1e-8
 
 
-def test_adm_extrinsic_residual_vanishes_for_a_flat_static_slice(engine: SCRO.AbstractSCRO) -> None:
-    n = 16
-    residual = engine.adm_extrinsic_residual(
-        _flat3(n), np.zeros((3, 3, n, n, n)), np.ones((n, n, n)), 0.1)
-    assert np.max(np.abs(_interior(residual))) < 1e-8
+def test_op_11_vanishes_on_a_flat_4d_grid(engine: SCRO.AbstractSCRO) -> None:
+    n, eta = 16, np.diag([-1.0, 1.0, 1.0, 1.0])
+    g = np.broadcast_to(eta[:, :, None, None, None], (4, 4, n, n, n)).copy()
+    record = engine.swi_op_11_curvature_4d_residual(g, dx=0.1)
+    assert record.status == "PASS"
+    assert np.max(np.abs(record.max_abs_residual)) < 1e-8
 
 
 # ---- raw-field entrypoints (module-level in the harness) -------------------------------------
@@ -665,7 +666,10 @@ def test_the_raw_field_path_agrees_with_the_direct_operator_path(engine: SCRO.Ab
     gamma_inv = np.broadcast_to(np.eye(3)[:, :, None, None, None], gamma.shape)
     R_3 = np.einsum("ij...,ij...->...", gamma_inv, engine.ricci_tensor(gamma, 0.1))
     K_trace = np.einsum("ij...,ij...->...", gamma_inv, K)
-    K_contract = np.einsum("ij...,jk...,ki...->...", K, gamma_inv, K)
+    # K_ij K^ij, not Tr(gamma^-1 K K): two inverse metrics are required. On this
+    # flat gamma = delta the two happen to coincide, which is exactly why the
+    # scalar-K case in test_engine_agreement uses gamma = 1.3^4 delta instead.
+    K_contract = np.einsum("ij...,jk...,kl...,li...->...", gamma_inv, K, gamma_inv, K)
     direct = engine.swi_op_03_adm_hamiltonian_constraint(R_3, K_trace, K_contract, np.zeros(Z))
     from_fields = SCRO.evaluate_hamiltonian_from_fields(engine, gamma, K, rho_adm=np.zeros(Z), dx=0.1)
     assert direct.max_abs_residual == pytest.approx(from_fields.max_abs_residual, rel=1e-12)
@@ -678,7 +682,7 @@ def test_every_operator_is_reachable_through_the_published_abi() -> None:
     """No operator may be exposed only to the bundled Python subclass."""
     import scro_harness as H
     methods = sorted(m for m in dir(H.StandardGridSCRO) if m.startswith("swi_op_"))
-    assert len(methods) == 11, methods
+    assert len(methods) == 12, methods
     assert hasattr(H.StandardGridSCRO, "swi_op_coupled_adm_block_union")
     # A purely-Python subclass must reach the identical results through the same ABI.
     class Delegating(H.StandardGridSCRO):
@@ -755,7 +759,8 @@ def test_secure_pages_produces_the_documented_licence_string() -> None:
 def test_the_remaining_differential_hooks_are_all_exposed(engine: SCRO.AbstractSCRO) -> None:
     hooks = [
         "compute_spatial_derivative", "compute_second_derivative", "christoffel_symbols",
-        "ricci_tensor", "covariant_divergence_mixed", "lapse_hessian", "adm_extrinsic_residual",
+        "ricci_tensor", "covariant_divergence_mixed", "lapse_hessian",
+        "swi_op_11_curvature_4d_residual",
     ]
     missing = [h for h in hooks if not callable(getattr(engine, h, None))]
     assert not missing, missing

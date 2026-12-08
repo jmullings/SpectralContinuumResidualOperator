@@ -270,18 +270,22 @@ def test_lapse_hessian_of_a_constant_lapse_vanishes(engine):
     assert np.allclose(hessian, 0.0, atol=1e-10)
 
 
-def test_adm_extrinsic_residual_vanishes_when_nothing_evolves(engine):
-    residual = engine.adm_extrinsic_residual(
-        flat_3metric(), np.zeros((3, 3) + SPATIAL), np.ones(SPATIAL), 0.1
-    )
-    assert np.abs(residual).max() < 1e-10
+def test_op_11_vanishes_on_a_flat_4d_grid(engine):
+    g = np.broadcast_to(np.diag([-1.0, 1.0, 1.0, 1.0])[:, :, None, None, None],
+                        (4, 4) + SPATIAL).copy()
+    record = engine.swi_op_11_curvature_4d_residual(g, dx=0.1)
+    assert record.status == "PASS"
+    assert record.max_abs_residual < 1e-10
 
 
-def test_adm_extrinsic_residual_detects_a_nonzero_extrinsic_curvature(engine):
-    residual = engine.adm_extrinsic_residual(
-        flat_3metric(), np.ones((3, 3) + SPATIAL), np.ones(SPATIAL), 0.1
-    )
-    assert np.abs(residual).max() > 0.0
+def test_op_11_detects_a_nonzero_4d_curvature(engine):
+    dx = 0.1
+    coord = (np.arange(SPATIAL[0]) * dx)[None, None, :]
+    g = np.broadcast_to(np.diag([-1.0, 1.0, 1.0, 1.0])[:, :, None, None, None],
+                        (4, 4) + SPATIAL).copy()
+    g[0, 0] = g[0, 0] * (1.0 + 1e-3 * np.cos(np.broadcast_to(coord, SPATIAL)))
+    record = engine.swi_op_11_curvature_4d_residual(g, T_munu=np.zeros_like(g), dx=dx)
+    assert record.max_abs_residual > 0.0
 
 
 def test_hooks_reject_a_4d_metric(engine):

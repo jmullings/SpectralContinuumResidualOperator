@@ -53,7 +53,7 @@ def test_the_validation_package_transports_through_the_same_harness(validation, 
 def test_the_validation_package_freezes_the_published_symbol_set(validation, library):
     exported = set(dir(library))
     assert validation.EXPECTED_SYMBOLS <= exported
-    assert len(validation.EXPECTED_SYMBOLS) == 17
+    assert len(validation.EXPECTED_SYMBOLS) == 18
 
 
 def test_the_validation_package_freezes_the_abi_version(validation, library):
