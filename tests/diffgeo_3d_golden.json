@@ -1,0 +1,20 @@
+{
+  "captured_from_abi": 1,
+  "digests": {
+    "diffgeo_pack_33": "1bb5639cb6a483bea03f91407261b69bbb62f1ebf954f4f566e360bfd1bf6941",
+    "hardcoded_index_loops": "af6f0ff216ba2b8464cc9a2f4df9de604c67127d622baa8fee09c8aafca481f5",
+    "metric_inverse_3x3": "0b8724bc3cc62efa7c74f0f81db791d20c25bc2616ed04df8778104a5148f501",
+    "op01_max_abs_residual": "2.413273640538864",
+    "op01_mean_abs_residual": "0.49341305416452963",
+    "op01_rms_residual": "0.684857437484977",
+    "op01_status": "EVALUATED_ON_BACKGROUND",
+    "spatial_of_33": "480fa34c5eb9792908f7dd618872b638a0ecf0420409a5e652a794a6432365e8",
+    "spatial_of_lead_dim": "7806e11bb8d2ec9ae094dd479925bdcb7a9ee18b45c617fe7a58f2b4279ca76b"
+  },
+  "fixture": {
+    "dx": 0.1,
+    "n": 6,
+    "seed": 20260808
+  },
+  "note": "Lock A goldens for the diffgeo dim in {3,4} refactor (Roadmap sec 1.3)."
+}

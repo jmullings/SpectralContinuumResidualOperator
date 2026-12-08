@@ -25,10 +25,10 @@
   },
   "artifacts": {
     "libscro.dylib": "d8160245e502b4b5ef65a81efc9a8c6c970f5b6fd22dc90834aec86bea035150",
-    "scro_harness.py": "a1a3d6f12038d5a4c552c70d57c7260165395fbaf99d12d0751e306b9b2b5516"
+    "scro_harness.py": "36b7a34365994cbb8c21740d5df55310214cb2883b32e1736f58942a30593a7f"
   },
-  "certificate_sha256": "6b452f6de50d7f54c7ab9b7f2fa80c50824f51e7fd9676ce8c91d6dc5fc17d0c",
-  "generated_utc": "2026-12-08T12:54:06Z",
+  "certificate_sha256": "ce7befef9abdea3f1179bb078084855a3d6c7f569593145c0451265e737ada59",
+  "generated_utc": "2026-12-08T14:26:23Z",
   "library_self_check": {
     "fd4_max_error": 3.0930005782137115e-06,
     "max_self_bures_distance": 0.0,
@@ -2912,6 +2912,76 @@
       "suite": "harness_discriminating"
     },
     {
+      "file": "tests/test_diffgeo_ndim.py",
+      "name": "tests/test_diffgeo_ndim.py::test_golden_fixture_matches_committed_parameters",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_diffgeo_ndim.py",
+      "name": "tests/test_diffgeo_ndim.py::test_goldens_were_captured_from_the_running_abi",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_diffgeo_ndim.py",
+      "name": "tests/test_diffgeo_ndim.py::test_3d_path_is_bit_identical[diffgeo_pack_33]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_diffgeo_ndim.py",
+      "name": "tests/test_diffgeo_ndim.py::test_3d_path_is_bit_identical[hardcoded_index_loops]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_diffgeo_ndim.py",
+      "name": "tests/test_diffgeo_ndim.py::test_3d_path_is_bit_identical[metric_inverse_3x3]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_diffgeo_ndim.py",
+      "name": "tests/test_diffgeo_ndim.py::test_3d_path_is_bit_identical[spatial_of_33]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_diffgeo_ndim.py",
+      "name": "tests/test_diffgeo_ndim.py::test_3d_path_is_bit_identical[spatial_of_lead_dim]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_diffgeo_ndim.py",
+      "name": "tests/test_diffgeo_ndim.py::test_op01_scalars_are_bit_identical",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_diffgeo_ndim.py",
+      "name": "tests/test_diffgeo_ndim.py::test_capture_is_deterministic",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_diffgeo_ndim.py",
+      "name": "tests/test_diffgeo_ndim.py::test_lead_dim_guard_still_rejects_non_3x3",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
       "file": "tests/test_harness_cli.py",
       "name": "tests/test_harness_cli.py::test_cli_exits_cleanly",
       "outcome": "passed",
@@ -4627,6 +4697,118 @@
       "suite": "harness_unit_tests"
     },
     {
+      "file": "tests/test_metric_inverse_near_singular.py",
+      "name": "tests/test_metric_inverse_near_singular.py::test_exactly_singular_metric_is_rejected",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_metric_inverse_near_singular.py",
+      "name": "tests/test_metric_inverse_near_singular.py::test_well_conditioned_metric_is_accepted",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_metric_inverse_near_singular.py",
+      "name": "tests/test_metric_inverse_near_singular.py::test_near_singular_is_currently_accepted[1e-18]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_metric_inverse_near_singular.py",
+      "name": "tests/test_metric_inverse_near_singular.py::test_near_singular_is_currently_accepted[1e-30]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_metric_inverse_near_singular.py",
+      "name": "tests/test_metric_inverse_near_singular.py::test_near_singular_is_currently_accepted[1e-300]",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_metric_inverse_near_singular.py",
+      "name": "tests/test_metric_inverse_near_singular.py::test_subnormal_metric_is_accepted_today",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_metric_inverse_near_singular.py",
+      "name": "tests/test_metric_inverse_near_singular.py::test_conditioning_degrades_monotonically",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_metric_inverse_near_singular.py",
+      "name": "tests/test_metric_inverse_near_singular.py::test_singular_error_is_a_value_error",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_op04_arithmetic_guard.py",
+      "name": "tests/test_op04_arithmetic_guard.py::test_all_terms_cancel_to_zero",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_op04_arithmetic_guard.py",
+      "name": "tests/test_op04_arithmetic_guard.py::test_matter_coupling_is_eight_pi",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_op04_arithmetic_guard.py",
+      "name": "tests/test_op04_arithmetic_guard.py::test_divergence_term_is_plus",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_op04_arithmetic_guard.py",
+      "name": "tests/test_op04_arithmetic_guard.py::test_gradient_term_is_minus",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_op04_arithmetic_guard.py",
+      "name": "tests/test_op04_arithmetic_guard.py::test_zero_everything_is_zero",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_op04_arithmetic_guard.py",
+      "name": "tests/test_op04_arithmetic_guard.py::test_superposition_holds",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_op04_arithmetic_guard.py",
+      "name": "tests/test_op04_arithmetic_guard.py::test_record_carries_operator_identity",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_op04_arithmetic_guard.py",
+      "name": "tests/test_op04_arithmetic_guard.py::test_residual_statistics_agree_on_a_uniform_field",
+      "outcome": "passed",
+      "reason": "",
+      "suite": "harness_unit_tests"
+    },
+    {
       "file": "tests/test_validation_harness.py",
       "name": "tests/test_validation_harness.py::test_legacy_and_current_scheme_names_resolve_to_one_class[StandardGridICRO-StandardGridSCRO]",
       "outcome": "passed",
@@ -5073,6 +5255,41 @@
       "outcome": "skipped",
       "reason": "nested self-test run: the certificate comes from the outer process",
       "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_swi_op_16_envelope.py",
+      "name": "tests/test_swi_op_16_envelope.py:58",
+      "outcome": "skipped",
+      "reason": "swi_op_16_curvature_4d not yet on the engine surface (ABI v1)",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_swi_op_16_envelope.py",
+      "name": "tests/test_swi_op_16_envelope.py:61#2",
+      "outcome": "skipped",
+      "reason": "swi_op_16_curvature_4d is not implemented on this engine (ABI v1). Lock B enforces the envelope automatically once Phase 2.2 lands it.",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_swi_op_16_envelope.py",
+      "name": "tests/test_swi_op_16_envelope.py:75#3",
+      "outcome": "skipped",
+      "reason": "swi_op_16_curvature_4d is not implemented on this engine (ABI v1). Lock B enforces the envelope automatically once Phase 2.2 lands it.",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_swi_op_16_envelope.py",
+      "name": "tests/test_swi_op_16_envelope.py:87#4",
+      "outcome": "skipped",
+      "reason": "swi_op_16_curvature_4d is not implemented on this engine (ABI v1). Lock B enforces the envelope automatically once Phase 2.2 lands it.",
+      "suite": "harness_unit_tests"
+    },
+    {
+      "file": "tests/test_swi_op_16_envelope.py",
+      "name": "tests/test_swi_op_16_envelope.py:98#5",
+      "outcome": "skipped",
+      "reason": "swi_op_16_curvature_4d is not implemented on this engine (ABI v1). Lock B enforces the envelope automatically once Phase 2.2 lands it.",
+      "suite": "harness_unit_tests"
     }
   ],
   "requirements_coverage": {
@@ -5382,6 +5599,7 @@
     "scro_validation/test_present_validation.py": "566f00237407075eadf91bfc9e95cc479905af7047f20befb06c8e15a6aacc41",
     "scro_validation/test_symbolic_equations.py": "2a6d6ab474de3ba468c3e3f5d522083420272f9acc3632ad3688875ea3d9c84e",
     "tests/conftest.py": "85f22dc126b393a625f3a9f64e6c7f733461252b57733cdd2edf28591180422b",
+    "tests/test_diffgeo_ndim.py": "6eafa1050bc8f7a57f39a87ca84d7b2fbd5a5968e7946e2cffb3830b1841af5d",
     "tests/test_harness_cli.py": "c765aed4a4b73348c5fe973a203e3cce4a00285c6850b72de54087d8c96baa69",
     "tests/test_harness_edges.py": "27e1baf5ca6f618e4f98fb1168be7b55645560d6a3875d26c3adc050957fb8d4",
     "tests/test_harness_engine.py": "0de6be0a4e778f53dbd43f81405309ba3f3e7c606b11795c3104030e27bcfae7",
@@ -5389,6 +5607,9 @@
     "tests/test_harness_loading.py": "5291f95524f999765606894f7db650fd77481c5296f3cee6ff52ef284be5a389",
     "tests/test_harness_operators.py": "ea77f1a42949f50520b8f802f2302250e60adf3c402457fcc3da41b4bff02136",
     "tests/test_harness_selftest.py": "206969b1f3c813321c5458c4fa932c0a810ba3e985ba6600d3e858ae1b165b90",
+    "tests/test_metric_inverse_near_singular.py": "689f3ce512f6442ce0dd57102334f2060b9b7f0e9b4db311dd9cbd5a33e24d3d",
+    "tests/test_op04_arithmetic_guard.py": "ade03a882656e081041b418fa98e47efa6d5b21937c9a15891f17e4330630ac7",
+    "tests/test_swi_op_16_envelope.py": "d073c8af1c29027116c8a8ad537e54558f4b94524270293cda317b4df9a6065d",
     "tests/test_validation_harness.py": "4d2db611d7df6066a24b8a5ffbe6cbb65ba2f864c56603e051905d1ec8157a2a",
     "tests/test_validation_suite.py": "a04bbeef58d982b4a31a53444f6ca18115aff92c7b0696c089eededceb466acd"
   },
@@ -5397,7 +5618,7 @@
       "counts": {
         "passed": 66
       },
-      "duration_s": 0.304,
+      "duration_s": 0.372,
       "failed": false,
       "modules": [
         "scro_validation.test_historical_validation"
@@ -5405,14 +5626,14 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "historical_validation",
-      "summary": "============================== 66 passed in 0.06s =============================="
+      "summary": "============================== 66 passed in 0.08s =============================="
     },
     {
       "counts": {
         "passed": 40,
         "xfailed": 2
       },
-      "duration_s": 0.382,
+      "duration_s": 0.365,
       "failed": false,
       "modules": [
         "scro_validation.test_present_validation"
@@ -5426,7 +5647,7 @@
       "counts": {
         "passed": 92
       },
-      "duration_s": 0.977,
+      "duration_s": 0.933,
       "failed": false,
       "modules": [
         "scro_validation.test_independent_validation"
@@ -5434,14 +5655,14 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "independent_validation",
-      "summary": "============================== 92 passed in 0.73s =============================="
+      "summary": "============================== 92 passed in 0.71s =============================="
     },
     {
       "counts": {
         "passed": 5,
         "xfailed": 1
       },
-      "duration_s": 0.472,
+      "duration_s": 0.462,
       "failed": false,
       "modules": [
         "scro_validation.test_dahlberg_plasma_validation"
@@ -5449,13 +5670,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "dahlberg_plasma_validation",
-      "summary": "========================= 5 passed, 1 xfailed in 0.23s ========================="
+      "summary": "========================= 5 passed, 1 xfailed in 0.22s ========================="
     },
     {
       "counts": {
         "passed": 16
       },
-      "duration_s": 4.597,
+      "duration_s": 5.042,
       "failed": false,
       "modules": [
         "scro_validation.test_literature_crossvalidation"
@@ -5463,13 +5684,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "literature_crossvalidation",
-      "summary": "============================== 16 passed in 4.36s =============================="
+      "summary": "============================== 16 passed in 4.81s =============================="
     },
     {
       "counts": {
         "passed": 7
       },
-      "duration_s": 1.12,
+      "duration_s": 1.242,
       "failed": false,
       "modules": [
         "scro_validation.test_symbolic_equations"
@@ -5477,13 +5698,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "symbolic_equations",
-      "summary": "============================== 7 passed in 0.80s ==============================="
+      "summary": "============================== 7 passed in 0.89s ==============================="
     },
     {
       "counts": {
         "passed": 133
       },
-      "duration_s": 10.141,
+      "duration_s": 10.327,
       "failed": false,
       "modules": [
         "scro_validation.test_einstein_validation"
@@ -5491,13 +5712,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "einstein_validation",
-      "summary": "============================= 133 passed in 9.82s =============================="
+      "summary": "============================= 133 passed in 9.93s =============================="
     },
     {
       "counts": {
         "passed": 47
       },
-      "duration_s": 4.896,
+      "duration_s": 5.17,
       "failed": false,
       "modules": [
         "scro_validation.test_harness_discriminating"
@@ -5505,16 +5726,17 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "harness_discriminating",
-      "summary": "============================== 47 passed in 4.55s =============================="
+      "summary": "============================== 47 passed in 4.76s =============================="
     },
     {
       "counts": {
-        "passed": 283,
-        "skipped": 26
+        "passed": 309,
+        "skipped": 31
       },
-      "duration_s": 26.186,
+      "duration_s": 27.24,
       "failed": false,
       "modules": [
+        "tests.test_diffgeo_ndim",
         "tests.test_harness_cli",
         "tests.test_harness_edges",
         "tests.test_harness_engine",
@@ -5522,18 +5744,21 @@
         "tests.test_harness_loading",
         "tests.test_harness_operators",
         "tests.test_harness_selftest",
+        "tests.test_metric_inverse_near_singular",
+        "tests.test_op04_arithmetic_guard",
+        "tests.test_swi_op_16_envelope",
         "tests.test_validation_harness",
         "tests.test_validation_suite"
       ],
       "returncode": 0,
       "stderr_tail": [],
       "suite": "harness_unit_tests",
-      "summary": "================ 283 passed, 26 skipped, 1 deselected in 25.92s ================"
+      "summary": "================ 309 passed, 31 skipped, 1 deselected in 26.98s ================"
     }
   ],
   "totals": {
     "suites": 9,
     "tests_failed": 0,
-    "tests_passed": 689
+    "tests_passed": 715
   }
 }
