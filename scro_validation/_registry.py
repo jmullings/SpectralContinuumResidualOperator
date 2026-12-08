@@ -236,6 +236,16 @@ _FIELDS: Tuple[OpSpec, ...] = (
            ("g", "T"), ("g_munu", "T_munu"), on_engine=False,
            required=("g",), optional=_CURV4D_OPTIONAL, kind="field",
            note="classical wrapper around OP_11"),
+    OpSpec("evaluate_schwarzschild_static_slice", "evaluate_schwarzschild_static_slice",
+           ("R3", "M_source"), ("R_3_static", "M_source"), on_engine=False,
+           required=("R3", "M_source"), kind="field"),
+    OpSpec("evaluate_maxwell_plasma_stress_divergence",
+           "evaluate_maxwell_plasma_stress_divergence", ("div_T",), ("lorentz_force_div",),
+           on_engine=False, required=("div_T",), kind="field"),
+    OpSpec("evaluate_teukolsky_linearized_gravitational_wave",
+           "evaluate_teukolsky_linearized_gravitational_wave",
+           ("box_phi", "dV_phi"), ("box_h_plus", "T_wave_source"), on_engine=False,
+           required=("box_phi", "dV_phi"), kind="field"),
 )
 
 FIELD_ENTRYPOINTS: Dict[str, OpSpec] = {spec.code: spec for spec in _FIELDS}
@@ -296,6 +306,7 @@ def _build_key_aliases() -> Dict[str, Tuple[str, ...]]:
         "alpha": ("alpha", "lapse"),
         "beta": ("beta", "shift", "beta_i"),
         "R3": ("R3", "R_3", "R_3_static", "ricci_scalar3"),
+        "M_source": ("M_source", "mass", "M"),
         "Ric3": ("Ric3", "R_ij", "ricci3", "ricci_ij"),
         "K_tr": ("K_tr", "K_trace", "trK", "K_trace_scalar"),
         "K_sq": ("K_sq", "K_contract", "K_squared"),
@@ -314,6 +325,7 @@ def _build_key_aliases() -> Dict[str, Tuple[str, ...]]:
         # --- matter / plasma / Z4 ---
         "phi": ("phi", "scalar_field"),
         "box_phi": ("box_phi", "box_h_plus", "box_phi_scalar"),
+        "T_wave_source": ("T_wave_source",),
         "dV_phi": ("dV_phi", "V_prime_phi", "Vprime", "T_wave_source"),
         "E": ("E", "E_field", "E_i"),
         "B": ("B", "B_field", "B_i"),
@@ -322,6 +334,7 @@ def _build_key_aliases() -> Dict[str, Tuple[str, ...]]:
         "inner": ("inner", "inner_residual", "plasma_dispersion_residual"),
         "Z4": ("Z4", "Z4_vector", "Z4_vec", "Z4_i"),
         "div_T": ("div_T", "cov_div_T_nu", "cov_div_T", "lorentz_force_div"),
+        "M_source": ("M_source", "mass", "M"),
         "kin": ("kin", "res_kinematic_sym", "res_gamma_sym"),
         "ext": ("ext", "res_extrinsic_sym", "res_K_sym"),
     }
@@ -347,6 +360,9 @@ _HARNESS_KEY_OVERRIDES: Dict[Tuple[str, str], str] = {
     ("evaluate_klein_gordon_from_fields", "dV_phi"): "V_prime_phi",
     ("evaluate_einstein_4d_from_metric", "g"): "g_munu",
     ("evaluate_einstein_4d_from_metric", "T"): "T_munu",
+    ("evaluate_schwarzschild_static_slice", "R3"): "R_3_static",
+    ("evaluate_teukolsky_linearized_gravitational_wave", "box_phi"): "box_h_plus",
+    ("evaluate_teukolsky_linearized_gravitational_wave", "dV_phi"): "T_wave_source",
 }
 
 #: ``spelling -> canonical short key`` (includes the canonical spelling itself).
@@ -652,12 +668,18 @@ def _build_operation_specs() -> Dict[str, Dict[str, Tuple[str, ...]]]:
                 optional = list(dict.fromkeys(("T",) + _CURV_4D_OPTIONAL_FLAT))
             specs[spec.wrapper] = {"required": tuple(spec.flat_required), "optional": tuple(optional)}
     for name in CLASSICAL_WRAPPERS:
-        required = OPERATOR_NAMES[name]
-        if name == "evaluate_schwarzschild_static_slice":
-            required, optional = ("R_3",), ("M_source", "engine", "engine_id", "scheme", "dx")
+        spec = FIELD_ENTRYPOINTS.get(name)
+        if spec is not None:
+            # Already registered from its OpSpec above, with the correct `required`.
+            specs[name] = {
+                "required": spec.flat_required,
+                "optional": _flat_optional(spec),
+            }
         else:
-            required, optional = required, _FLAT_OPERATOR_OPTIONAL
-        specs[name] = {"required": tuple(required), "optional": tuple(optional)}
+            specs[name] = {
+                "required": OPERATOR_NAMES[name],
+                "optional": _FLAT_OPERATOR_OPTIONAL,
+            }
     for name in _CURVATURE_ALIASES:
         names = OPERATOR_NAMES[name]
         # Every alias is 4D-metric driven: the metric is the only hard requirement,
