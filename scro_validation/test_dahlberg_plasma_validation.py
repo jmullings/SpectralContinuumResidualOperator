@@ -40,7 +40,8 @@ import math
 import numpy as np
 import pytest
 
-from . import SCRO
+from ._utils import observed_order
+from .harness import SCROHarness
 
 #: Wave profile shared by both gates: E along x, B along y, propagating along z.
 K_Z = 2.0 * math.pi
@@ -62,18 +63,19 @@ def _exact_travelling_wave(n: int, length: float = 1.0) -> tuple[np.ndarray, np.
     return e_field, b_field, current
 
 
-def _engine(n: int, length: float = 1.0) -> SCRO.AbstractSCRO:
-    return SCRO.StandardGridSCRO(dx=length / n, target_dim=9)
+def _use(harness: SCROHarness, n: int, length: float = 1.0) -> SCROHarness:
+    """Select the FD4 engine on an ``n^3`` lattice of extent ``length``."""
+    return harness.use("StandardGridSCRO", dx=length / n)
 
 
-def _curl(icro: SCRO.AbstractSCRO, field: np.ndarray, dx: float) -> np.ndarray:
+def _curl(harness: SCROHarness, field: np.ndarray, dx: float) -> np.ndarray:
     """Vector curl assembled from the engine's own axis-by-axis derivative.
 
     ``field`` is component-major ``(3, n, n, n)``; the trailing three axes are the
     spatial lattice, so slices must never include the component axis.
     """
     def d(component: np.ndarray, axis: int) -> np.ndarray:
-        return icro.compute_spatial_derivative(component, axis, dx)
+        return harness.d1(component, axis, dx=dx)
 
     return np.stack([
         d(field[2], 1) - d(field[1], 2),
@@ -88,7 +90,9 @@ def _curl(icro: SCRO.AbstractSCRO, field: np.ndarray, dx: float) -> np.ndarray:
 PENCIL = 4
 
 
-def _dynamic_wave_residuals(n: int, length: float = 1.0) -> np.ndarray:
+def _dynamic_wave_residuals(
+    harness: SCROHarness, n: int, length: float = 1.0
+) -> np.ndarray:
     """Full dynamic Maxwell residuals of the exact travelling wave, shape ``(2, 3, ., ., n)``.
 
     The manufactured solution is Dahlberg step 2's exact wave evaluated at t = 0::
@@ -117,18 +121,13 @@ def _dynamic_wave_residuals(n: int, length: float = 1.0) -> np.ndarray:
     dt_e[0] = -K_Z * quadrature
     dt_b[1] = -K_Z * quadrature
 
-    icro = _engine(n, length)
-    residual_e = np.abs(dt_e - _curl(icro, b_field, dx))
-    residual_b = np.abs(dt_b + _curl(icro, e_field, dx))
+    _use(harness, n, length)
+    residual_e = np.abs(dt_e - _curl(harness, b_field, dx))
+    residual_b = np.abs(dt_b + _curl(harness, e_field, dx))
     return np.stack([residual_e, residual_b])
 
 
-def _observed_order(previous: float, current: float) -> float:
-    """Dahlberg step 5: p = log2(||R_h|| / ||R_h/2||)."""
-    return math.log2(previous / current)
-
-
-def test_dahlberg_step6_dispersion_observable_is_recovered(engine: SCRO.AbstractSCRO) -> None:
+def test_dahlberg_step6_dispersion_observable_is_recovered(harness: SCROHarness) -> None:
     """PASSING GATE (4th order). The engine recovers the analytic phase constant k_z.
 
     Dahlberg step 6 reads the plasma dispersion relation off the measured fields.  Here
@@ -144,7 +143,8 @@ def test_dahlberg_step6_dispersion_observable_is_recovered(engine: SCRO.Abstract
         e_field = np.sin(K_Z * z)
         carrier = np.cos(K_Z * z)
 
-        deriv = _engine(n).compute_spatial_derivative(e_field, 2, dx)
+        _use(harness, n)
+        deriv = harness.d1(e_field, 2, dx=dx)
         inner = (slice(4, -4),) * 3
         d_e, c = deriv[inner], carrier[inner]
         mask = np.abs(c) > 0.5
@@ -157,7 +157,7 @@ def test_dahlberg_step6_dispersion_observable_is_recovered(engine: SCRO.Abstract
 
 
 def test_dahlberg_step6_dispersion_relation_is_omega_squared(
-    engine: SCRO.AbstractSCRO,
+    harness: SCROHarness,
 ) -> None:
     """PASSING GATE. The dispersion test checks ``omega^2 = omega_p^2 + c^2 k^2`` explicitly.
 
@@ -181,7 +181,8 @@ def test_dahlberg_step6_dispersion_relation_is_omega_squared(
         e_field = np.sin(K_Z * z)
         carrier = np.cos(K_Z * z)
 
-        deriv = _engine(n).compute_spatial_derivative(e_field, 2, dx)
+        _use(harness, n)
+        deriv = harness.d1(e_field, 2, dx=dx)
         inner = (slice(4, -4),) * 3
         d_e, c_arr = deriv[inner], carrier[inner]
         mask = np.abs(c_arr) > 0.5
@@ -209,13 +210,17 @@ def test_dahlberg_step6_dispersion_relation_is_omega_squared(
         "|curl(B)|, which is identically 2*pi at every resolution and cannot converge."
     ),
 )
-def test_dahlberg_step1_sheath_residual_converges_on_the_exact_wave(engine: SCRO.AbstractSCRO) -> None:
+def test_dahlberg_step1_sheath_residual_converges_on_the_exact_wave(
+    harness: SCROHarness,
+) -> None:
     """XFAIL GATE. A correct operator returns 0 for the exact wave at every resolution."""
     residuals = []
     for n in (13, 25, 49, 97):
         e_field, b_field, current = _exact_travelling_wave(n)
-        rec = SCRO.evaluate_maxwell_plasma_boundary_from_fields(
-            _engine(n), e_field, b_field, current)
+        _use(harness, n)
+        rec = harness.from_fields(
+            "maxwell_plasma_boundary", E=e_field, B=b_field, J=current
+        )
         residuals.append(rec.max_abs_residual)
 
     # The gate that would pass on a dynamic Maxwell operator: residual -> 0 under refinement.
@@ -223,7 +228,9 @@ def test_dahlberg_step1_sheath_residual_converges_on_the_exact_wave(engine: SCRO
     order = math.log2(residuals[-2] / max(residuals[-1], 1e-300))
     assert order > 1.5, f"residual does not converge: {residuals}"
 
-def test_dahlberg_steps2_to5_dynamic_residual_converges_at_stencil_order() -> None:
+def test_dahlberg_steps2_to5_dynamic_residual_converges_at_stencil_order(
+    harness: SCROHarness,
+) -> None:
     """PASSING GATE (4th order). Independent dynamic Maxwell residuals under refinement.
 
     Dahlberg steps 2-5: manufacture an exact solution with known time behaviour, refine
@@ -231,14 +238,16 @@ def test_dahlberg_steps2_to5_dynamic_residual_converges_at_stencil_order() -> No
     spatial operator.  The time derivatives are analytic, so the residual is independent
     of any engine time integrator and of the engine's own field output.
     """
-    norms = [float(_dynamic_wave_residuals(n).max()) for n in (32, 64, 128, 256)]
+    norms = [float(_dynamic_wave_residuals(harness, n).max()) for n in (32, 64, 128, 256)]
 
-    orders = [_observed_order(a, b) for a, b in zip(norms, norms[1:])]
+    orders = [observed_order(a, b) for a, b in zip(norms, norms[1:])]
     assert norms[-1] < 1e-6, f"residual does not converge: {norms}"
     assert all(3.5 <= p <= 4.5 for p in orders), f"expected 4th order, measured {orders}"
 
 
-def test_dahlberg_step4_band_sensitivity_reports_a_uniform_order() -> None:
+def test_dahlberg_step4_band_sensitivity_reports_a_uniform_order(
+    harness: SCROHarness,
+) -> None:
     """PASSING GATE. Step 4 asks that the residual be reported per band, not just in bulk.
 
     A gate that only reports an interior norm can hide a boundary blow-up.  The full
@@ -252,14 +261,14 @@ def test_dahlberg_step4_band_sensitivity_reports_a_uniform_order() -> None:
     }
     measured = {
         name: [
-            float(_dynamic_wave_residuals(n)[(slice(None), slice(None)) + band].max())
+            float(_dynamic_wave_residuals(harness, n)[(slice(None), slice(None)) + band].max())
             for n in (32, 64)
         ]
         for name, band in bands.items()
     }
 
     for name, norms in measured.items():
-        order = _observed_order(norms[0], norms[1])
+        order = observed_order(norms[0], norms[1])
         assert 3.5 <= order <= 4.5, f"band {name!r} converged at order {order:.2f}, not 4"
 
     # Boundary handling must not be catastrophically worse than the interior at equal n.
@@ -271,7 +280,9 @@ def test_dahlberg_step4_band_sensitivity_reports_a_uniform_order() -> None:
         )
 
 
-def test_dahlberg_step5_order_is_withheld_below_the_roundoff_floor() -> None:
+def test_dahlberg_step5_order_is_withheld_below_the_roundoff_floor(
+    harness: SCROHarness,
+) -> None:
     """PASSING GATE. Step 5 only claims an order that the evaluator can actually resolve.
 
     Past the point where the residual reaches the double-precision floor the ratio is
@@ -279,7 +290,7 @@ def test_dahlberg_step5_order_is_withheld_below_the_roundoff_floor() -> None:
     reported only while the residual stays well above eps ~ 2.2e-16, and the measurement
     never produces a spurious negative order by dividing through the floor.
     """
-    norms = [float(_dynamic_wave_residuals(n).max()) for n in (64, 128, 256)]
+    norms = [float(_dynamic_wave_residuals(harness, n).max()) for n in (64, 128, 256)]
     floor = 1e3 * np.finfo(float).eps
 
     resolvable = [n for n in norms if n > floor]
@@ -287,7 +298,7 @@ def test_dahlberg_step5_order_is_withheld_below_the_roundoff_floor() -> None:
     # The order is claimed only from the pairs still above the floor.
     for previous, current in zip(norms, norms[1:]):
         if previous > floor and current > floor:
-            order = _observed_order(previous, current)
+            order = observed_order(previous, current)
             assert order > 1.0, (
                 f"order {order:.2f} measured before reaching the floor indicates the "
                 f"4th-order refinement claim is not resolved"
