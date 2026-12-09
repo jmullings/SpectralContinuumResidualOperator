@@ -1,4 +1,4 @@
-"""Phase 1 gate for ``server.scro_harness_core``.
+"""Phase 1 gate for ``scro_harness``.
 
 ``SCROHarness`` is the single front door the validation suites will use to
 reach the SUT.  These tests pin the two contracts that make that safe:
@@ -19,7 +19,7 @@ from tests.conftest import SCRO_DIR  # noqa: F401  (ensures sys.path bootstrap)
 
 import scro_harness as H
 
-from server.scro_harness_core import (
+from scro_harness import (
     FlatTransportUnsupported,
     RequirementLedger,
     SCROHarness,
@@ -186,7 +186,10 @@ def test_ledger_records_the_requirement_tuple_and_reports_gaps():
         h.op11(h.engine("StandardGridICRO"), g, None, dx=DX)
         summary = h.requirements_summary()
     assert summary["calls"] == 1
-    assert summary["operators_covered"] == ["OP_11_CURVATURE_4D_RESIDUAL"]
+    # Coverage axes report canonical codes so they partition against ``operators_missing``;
+    # the descriptive label stays available as the detailed ``per_operator`` key.
+    assert summary["operators_covered"] == ["OP_11"]
+    assert summary["operators_missing"] == sorted(H.REQUIRED_OPERATORS - {"OP_11"})
     assert summary["schemes_covered"] == ["FD4"]
     assert "OP_01" in summary["operators_missing"]
     assert summary["complete"] is False
@@ -206,8 +209,9 @@ def test_coverage_is_complete_once_every_required_axis_is_touched():
     ledger = RequirementLedger()
     
 
-    for op in ("OP_01", "OP_02", "OP_03", "OP_04", "OP_05", "OP_06",
-               "OP_07", "OP_08", "OP_09", "OP_10", "OP_11", "OP_14"):
+    # Iterate the declared requirement set so a new operator cannot be added to the harness
+    # while this completeness proof silently keeps checking the old roster.
+    for op in sorted(H.REQUIRED_OPERATORS):
         for scheme in ("FD4", "FD6", "FFT"):
             for boundary in ("periodic", "one_sided"):
                 ledger.record(Requirement(op, scheme, boundary, (8, 8, 8), 9, "PASS", True, "direct"))

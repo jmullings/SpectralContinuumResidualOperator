@@ -15,22 +15,24 @@ The emphasis is on papers' two recurring claims:
 from __future__ import annotations
 
 import math
+from typing import Any, Dict
 
 import numpy as np
 import pytest
 
 from . import SCRO, flat_metric, symmetric3, symmetric4
 
-from server.scro_harness_core import (
+from scro_harness import (
     SCROHarness,
     pretorius_q,
 )
 
 Z = (2, 2, 2)
 
-def compare(harness: SCROHarness, a: str, b: str) -> dict:
+def compare(harness: SCROHarness, a: str, b: str) -> Dict[str, Any]:
     """Latent-state comparison on the active engine (not an operator code)."""
-    return harness.active().compare_latent_states(a, b)
+    out: Dict[str, Any] = harness.active().compare_latent_states(a, b)
+    return out
 
 # ==============================================================================================
 # 1. The paper operator set is present and callable
@@ -271,7 +273,8 @@ def _einstein_token(harness: SCROHarness, amplitude: float) -> str:
     """Latent token for OP_01 on a pure-amp field, used to probe latent separation."""
     ricci = np.zeros((3, 3, 8, 8, 8))
     ricci[0, 0] = amplitude
-    return harness.eval("OP_01", G=ricci, T=np.zeros((3, 3, 8, 8, 8))).latent_operator_token
+    token: str = harness.eval("OP_01", G=ricci, T=np.zeros((3, 3, 8, 8, 8))).latent_operator_token
+    return token
 
 def test_latent_distance_is_symmetric_and_self_identical(harness: SCROHarness) -> None:
     a, b = _einstein_token(harness, 1.0), _einstein_token(harness, 2.0)
@@ -298,8 +301,9 @@ def test_scalar_operator_collapses_latent_space(harness: SCROHarness) -> None:
     """ICRO-4: OP_09's one-dimensional latent state makes D_B identically zero between scalars."""
     def token(value: float) -> str:
         shape = (8, 8, 8)
-        return harness.eval(
+        token: str = harness.eval(
             "OP_09", box_phi=np.full(shape, value), dV_phi=np.zeros(shape)
         ).latent_operator_token
+        return token
 
     assert compare(harness, token(0.0), token(5.0))["bures_distance"] == pytest.approx(0.0)

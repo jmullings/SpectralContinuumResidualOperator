@@ -36,11 +36,12 @@ Run with ``python -m pytest scro_validation -q -rx`` to see the gate status.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pytest
 
-from server.scro_harness_core import (
+from scro_harness import (
     SCROHarness,
     observed_order,
 )
@@ -65,7 +66,8 @@ def _exact_travelling_wave(n: int, length: float = 1.0) -> tuple[np.ndarray, np.
 
 def _use(harness: SCROHarness, n: int, length: float = 1.0) -> SCROHarness:
     """Select the FD4 engine on an ``n^3`` lattice of extent ``length``."""
-    return harness.use("StandardGridSCRO", dx=length / n)
+    engine: SCROHarness = harness.use("StandardGridSCRO", dx=length / n)
+    return engine
 
 def _curl(harness: SCROHarness, field: np.ndarray, dx: float) -> np.ndarray:
     """Vector curl assembled from the engine's own axis-by-axis derivative.

@@ -20,12 +20,14 @@ from __future__ import annotations
 
 import functools
 import math
+import sys
+from typing import Any
 
 import numpy as np
 import pytest
-import sympy as sp
+import sympy as sp  # type: ignore[import-untyped]
 
-from server.scro_harness_core import (
+from scro_harness import (
     to_component_major as F,
 )
 
@@ -60,7 +62,7 @@ IDX = [(a, b) for a in range(4) for b in range(4)]
 class Pipeline:
     """4D curvature of a symbolic metric: exact derivatives (sympy), numeric algebra."""
 
-    def __init__(self, g_sym: sp.Matrix, coords):
+    def __init__(self, g_sym: Any, coords: Any) -> None:
         self.coords = tuple(coords)
         self._g = sp.lambdify(self.coords, [g_sym[a, b] for a, b in IDX], "numpy", cse=True)
         self._dg = [sp.lambdify(self.coords, [sp.diff(g_sym[a, b], c) for a, b in IDX],
@@ -75,29 +77,29 @@ class Pipeline:
                     "numpy", cse=True)
 
     @staticmethod
-    def _pack(vals, shape):
+    def _pack(vals: Any, shape: Any) -> Any:
         out = np.empty(shape + (4, 4))
         for k, (a, b) in enumerate(IDX):
             out[..., a, b] = vals[k]
         return out
 
     @staticmethod
-    def _args(coords):
+    def _args(coords: Any) -> Any:
         arrs = np.broadcast_arrays(*[np.asarray(c, float) for c in coords])
         return arrs, arrs[0].shape
 
-    def g(self, *c):
+    def g(self, *c: Any) -> Any:
         arrs, sh = self._args(c)
         return self._pack(self._g(*arrs), sh)
 
-    def dg(self, *c):                                   # [..., e, a, b] = d_e g_ab
+    def dg(self, *c: Any) -> Any:                                   # [..., e, a, b] = d_e g_ab
         arrs, sh = self._args(c)
         out = np.empty(sh + (4, 4, 4))
         for e in range(4):
             out[..., e, :, :] = self._pack(self._dg[e](*arrs), sh)
         return out
 
-    def ddg(self, *c):                                  # [..., e, f, a, b]
+    def ddg(self, *c: Any) -> Any:                                  # [..., e, f, a, b]
         arrs, sh = self._args(c)
         out = np.empty(sh + (4, 4, 4, 4))
         for (e, f), fn in self._ddg.items():
@@ -106,10 +108,10 @@ class Pipeline:
             out[..., f, e, :, :] = blk
         return out
 
-    def exact(self, *c):
+    def exact(self, *c: Any) -> Any:
         return curvature(self.g(*c), self.dg(*c), self.ddg(*c))
 
-def curvature(g, dg, ddg, chunk=4096):
+def curvature(g: Any, dg: Any, ddg: Any, chunk: Any=4096) -> Any:
     """Dimension-generic.  g (...,d,d); dg (...,d,d,d)[e,a,b]; ddg (...,d,d,d,d)[e,f,a,b]."""
     d = g.shape[-1]
     lead = g.shape[:-2]
@@ -134,13 +136,15 @@ def curvature(g, dg, ddg, chunk=4096):
     return {"g": g, "ginv": gin.reshape(sh), "Ric": ric.reshape(sh), "R": rs.reshape(lead),
             "G": G.reshape(sh)}
 
-def christoffel(gi, dg):
+def christoffel(gi: Any, dg: Any) -> Any:
     """Gamma^a_bc from inverse metric and dg[...,e,a,b]."""
     gl = 0.5 * (np.einsum("...bdc->...dbc", dg) + np.einsum("...cdb->...dbc", dg) - dg)
     return np.einsum("...ad,...dbc->...abc", gi, gl)
 
-def fd1(f, axis, h, order):                      # periodic grid FD
-    r = lambda k: np.roll(f, -k, axis=axis)
+def fd1(f: Any, axis: Any, h: Any, order: Any) -> Any:                      # periodic grid FD
+    def r(k: Any) -> Any:
+        return np.roll(f, -k, axis=axis)
+
     if order == 4:
         return (8.0 * (r(1) - r(-1)) - (r(2) - r(-2))) / (12.0 * h)
     if order == 6:
@@ -148,28 +152,28 @@ def fd1(f, axis, h, order):                      # periodic grid FD
     raise ValueError(order)
 
 # ---- pointwise FD6 on functions of coordinates (for "one level higher" derivatives) ----
-def _shift(pts, axis, s):
+def _shift(pts: Any, axis: Any, s: Any) -> Any:
     p = list(pts)
     p[axis] = pts[axis] + s
     return p
 
-def d1(fun, pts, axis, h=H_FD):
+def d1(fun: Any, pts: Any, axis: Any, h: Any=H_FD) -> Any:
     acc = 0.0
     for k, w in ((1, 45.0), (2, -9.0), (3, 1.0)):
         acc = acc + w * (fun(*_shift(pts, axis, k * h)) - fun(*_shift(pts, axis, -k * h)))
     return acc / (60.0 * h)
 
-def d2(fun, pts, axis, h=H_FD):
+def d2(fun: Any, pts: Any, axis: Any, h: Any=H_FD) -> Any:
     acc = -490.0 * fun(*pts)
     for k, w in ((1, 270.0), (2, -27.0), (3, 2.0)):
         acc = acc + w * (fun(*_shift(pts, axis, k * h)) + fun(*_shift(pts, axis, -k * h)))
     return acc / (180.0 * h * h)
 
-def grad(fun, pts, axes, fn, h=H_FD):
+def grad(fun: Any, pts: Any, axes: Any, fn: Any, h: Any=H_FD) -> Any:
     """[..., k, field...]: derivative index inserted just before the field axes (fn = #field axes)."""
     return np.stack([d1(fun, pts, a, h) for a in axes], axis=-(fn + 1))
 
-def hess(fun, pts, fn, axes=(1, 2, 3), h=H_FD):
+def hess(fun: Any, pts: Any, fn: Any, axes: Any=(1, 2, 3), h: Any=H_FD) -> Any:
     """[..., e, f, field...]."""
     rows = []
     for i in axes:
@@ -183,10 +187,10 @@ def hess(fun, pts, fn, axes=(1, 2, 3), h=H_FD):
 # =====================================================================================
 # 2. Metrics and sources (adds to the base suite's catalogue)
 # =====================================================================================
-def _syms():
+def _syms() -> Any:
     return sp.symbols("t x y z", real=True)
 
-def metric_mms():
+def metric_mms() -> Any:
     t, x, y, z = _syms()
     R = sp.Rational
     g = sp.zeros(4, 4)
@@ -202,7 +206,7 @@ def metric_mms():
     g[3, 1] = g[1, 3] = R(4, 100) * sp.sin(y)
     return g, (t, x, y, z)
 
-def metric_flat_disguised():
+def metric_flat_disguised() -> Any:
     t, x, y, z = _syms()
     X = [t, x, y, z]
     eps = sp.Rational(15, 100)
@@ -212,30 +216,30 @@ def metric_flat_disguised():
     J = sp.Matrix(4, 4, lambda a, m: sp.diff(xp[a], X[m]))
     return J.T * sp.diag(-1, 1, 1, 1) * J, (t, x, y, z)
 
-def metric_gauge_wave():
+def metric_gauge_wave() -> Any:
     t, x, y, z = _syms()
     H = 1 - sp.Rational(1, 5) * sp.sin(x - t)
     return sp.diag(-H, H, 1, 1), (t, x, y, z)
 
-def _flrw(p):
+def _flrw(p: Any) -> Any:
     t, x, y, z = _syms()
     a = t ** p
     return sp.diag(-1, a ** 2, a ** 2, a ** 2), (t, x, y, z)
 
-def metric_de_sitter():
+def metric_de_sitter() -> Any:
     t, x, y, z = _syms()
     a = sp.exp(sp.Rational(7, 10) * t)
     return sp.diag(-1, a ** 2, a ** 2, a ** 2), (t, x, y, z)
 
-def _sph():
+def _sph() -> Any:
     return sp.symbols("t r th ph", real=True)
 
-def metric_schwarzschild():
+def metric_schwarzschild() -> Any:
     t, r, th, ph = _sph()
     f = 1 - 2 / r
     return sp.diag(-f, 1 / f, r ** 2, r ** 2 * sp.sin(th) ** 2), (t, r, th, ph)
 
-def metric_kerr_bl():
+def metric_kerr_bl() -> Any:
     """Kerr, Boyer-Lindquist, M=1, a=0.6.  Non-zero shift, genuinely rotating."""
     t, r, th, ph = _sph()
     M, a = 1, sp.Rational(3, 5)
@@ -249,7 +253,7 @@ def metric_kerr_bl():
     g[3, 3] = (r ** 2 + a ** 2 + 2 * M * a ** 2 * r * sp.sin(th) ** 2 / Sig) * sp.sin(th) ** 2
     return g, (t, r, th, ph)
 
-def metric_schw_pg():
+def metric_schw_pg() -> Any:
     """Schwarzschild in Painleve-Gullstrand coordinates (flat slices, unit lapse, shift)."""
     t, r, th, ph = _sph()
     s = sp.sqrt(2 / r)
@@ -259,12 +263,12 @@ def metric_schw_pg():
 
 RN_Q = 0.6
 
-def metric_rn():
+def metric_rn() -> Any:
     t, r, th, ph = _sph()
     f = 1 - 2 / r + sp.Rational(9, 25) / r ** 2          # Q = 3/5
     return sp.diag(-f, 1 / f, r ** 2, r ** 2 * sp.sin(th) ** 2), (t, r, th, ph)
 
-def _pp(vacuum):
+def _pp(vacuum: Any) -> Any:
     """g = eta + H k k, k = dt - dz (null, geodesic): exact pp-wave.  R_mn = -(1/2) lap_perp(H) k_m k_n."""
     t, x, y, z = _syms()
     k = sp.Matrix([1, 0, 0, -1])
@@ -275,12 +279,28 @@ def _pp(vacuum):
         Hf = -sp.Rational(1, 10) * (1 + sp.sin(u) / 2) * (x ** 2 + y ** 2)  # null dust
     return sp.diag(-1, 1, 1, 1) + Hf * k * k.T, (t, x, y, z)
 
+def _metric_flrw_dust() -> Any:
+    return _flrw(sp.Rational(2, 3))
+
+def _metric_flrw_stiff() -> Any:
+    return _flrw(sp.Rational(1, 3))
+
+def _metric_flrw_rad() -> Any:
+    return _flrw(sp.Rational(1, 2))
+
+def _metric_pp_vac() -> Any:
+    return _pp(True)
+
+def _metric_pp_null() -> Any:
+    return _pp(False)
+
+
 METRICS = {"mms": metric_mms, "flat_disguised": metric_flat_disguised,
-           "gauge_wave": metric_gauge_wave, "flrw_dust": lambda: _flrw(sp.Rational(2, 3)),
-           "flrw_stiff": lambda: _flrw(sp.Rational(1, 3)), "flrw_rad": lambda: _flrw(sp.Rational(1, 2)),
+           "gauge_wave": metric_gauge_wave, "flrw_dust": _metric_flrw_dust,
+           "flrw_stiff": _metric_flrw_stiff, "flrw_rad": _metric_flrw_rad,
            "de_sitter": metric_de_sitter, "schwarzschild": metric_schwarzschild,
            "kerr_bl": metric_kerr_bl, "schw_pg": metric_schw_pg, "rn": metric_rn,
-           "pp_vac": lambda: _pp(True), "pp_null": lambda: _pp(False)}
+           "pp_vac": _metric_pp_vac, "pp_null": _metric_pp_null}
 VAC_X = ("flat_disguised", "gauge_wave", "schwarzschild", "kerr_bl", "schw_pg", "pp_vac")
 SPHERICAL = ("schwarzschild", "kerr_bl", "schw_pg", "rn")
 NEW_NAMES = ("kerr_bl", "schw_pg", "rn", "flrw_stiff", "flrw_rad", "pp_vac", "pp_null")
@@ -288,15 +308,33 @@ ADM_NAMES = ("mms", "flat_disguised", "gauge_wave", "flrw_dust", "flrw_stiff", "
              "schwarzschild", "kerr_bl", "schw_pg", "rn", "pp_vac", "pp_null")
 ALL_NAMES = ADM_NAMES + ("flrw_rad",)
 
-@functools.lru_cache(maxsize=None)
-def pipe(name):
-    g, c = METRICS[name]()
-    return Pipeline(g, c)
+_PIPE_CACHE: dict[str, Pipeline] = {}
 
-@functools.lru_cache(maxsize=None)
-def points_x(name, shape=(3, 3, 3)):
+
+def pipe(name: str) -> Pipeline:
+    """Metric pipeline for ``name``, built once per process."""
+    hit = _PIPE_CACHE.get(name)
+    if hit is None:
+        g_sym, coords = METRICS[name]()
+        hit = Pipeline(g_sym, coords)
+        _PIPE_CACHE[name] = hit
+    return hit
+
+_POINTS_CACHE: dict[tuple[str, Any], Any] = {}
+
+
+def points_x(name: str, shape: Any=(3, 3, 3)) -> Any:
+    key = (name, shape)
+    if key not in _POINTS_CACHE:
+        _POINTS_CACHE[key] = _points_x_impl(name, shape)
+    return _POINTS_CACHE[key]
+
+
+def _points_x_impl(name: str, shape: Any=(3, 3, 3)) -> Any:
     rng = np.random.default_rng(20261208)
-    U = lambda lo, hi: rng.uniform(lo, hi, shape)
+    def U(lo: Any, hi: Any) -> Any:
+        return rng.uniform(lo, hi, shape)
+
     if name in SPHERICAL:
         return (np.full(shape, 0.3), U(3.0, 10.0), U(0.6, 2.5), U(0, 2 * np.pi))
     if name.startswith("flrw"):
@@ -307,7 +345,7 @@ def points_x(name, shape=(3, 3, 3)):
         return (np.full(shape, T0), U(-1.0, 1.0), U(-1.0, 1.0), U(-1.0, 1.0))   # keeps 1+H >= 0.7
     return (np.full(shape, T0), U(0, 2 * np.pi), U(0, 2 * np.pi), U(0, 2 * np.pi))
 
-def _fluid(name, t):
+def _fluid(name: Any, t: Any) -> Any:
     if name == "flrw_dust":
         return 1.0 / (6 * np.pi * t ** 2), 0.0 * t
     if name == "flrw_stiff":                                   # p = rho, a = t^(1/3)
@@ -318,7 +356,7 @@ def _fluid(name, t):
         return rho, rho / 3.0
     raise KeyError(name)
 
-def source_x(name, c, ex):
+def source_x(name: Any, c: Any, ex: Any) -> Any:
     """Physical stress-energy (lower indices) for each solution; c = coordinates."""
     g = ex["g"]
     if name in VAC_X:
@@ -348,13 +386,13 @@ def source_x(name, c, ex):
         return (-(f / (4 * np.pi)))[..., None, None] * np.outer(k, k)
     raise KeyError(name)
 
-def trace_x(ex, T):
+def trace_x(ex: Any, T: Any) -> Any:
     return np.einsum("...ab,...ab->...", ex["ginv"], T)
 
 # =====================================================================================
 # 3. 3+1 / NR machinery (reference implementation)
 # =====================================================================================
-def adm_from_data(g, dgam, dbl, dtgam):
+def adm_from_data(g: Any, dgam: Any, dbl: Any, dtgam: Any) -> Any:
     """3+1 variables from the 4-metric g and its slice-wise derivatives.
     dgam[...,m,i,j]=d_m gam_ij ; dbl[...,i,j]=d_i beta_j ; dtgam[...,i,j]=d_t gam_ij."""
     gam, bl = g[..., 1:, 1:], g[..., 0, 1:]
@@ -366,11 +404,11 @@ def adm_from_data(g, dgam, dbl, dtgam):
     K = -(dtgam - Dbl - np.swapaxes(Dbl, -1, -2)) / (2.0 * al[..., None, None])
     return {"gam": gam, "gi": gi, "bl": bl, "bu": bu, "al": al, "Gam": Gam, "K": K, "dgam": dgam}
 
-def adm(p, *c):
+def adm(p: Any, *c: Any) -> Any:
     g, dg = p.g(*c), p.dg(*c)
     return adm_from_data(g, dg[..., 1:, 1:, 1:], dg[..., 1:, 0, 1:], dg[..., 0, 1:, 1:])
 
-def ham_mom(s, R3, dK, dtrK):
+def ham_mom(s: Any, R3: Any, dK: Any, dtrK: Any) -> Any:
     """H_geom = R3 + K^2 - K_ij K^ij ;  M_geom_i = D_j K^j_i - D_i K."""
     gi, K, Gam = s["gi"], s["K"], s["Gam"]
     trK = np.einsum("...ij,...ij->...", gi, K)
@@ -380,24 +418,25 @@ def ham_mom(s, R3, dK, dtrK):
     M = np.einsum("...jk,...jki->...i", gi, DK) - dtrK
     return H, M
 
-def n_up(s):
+def n_up(s: Any) -> Any:
     """n^mu = (1/a, -b^i/a)."""
     return np.concatenate([(1.0 / s["al"])[..., None], -s["bu"] / s["al"][..., None]], axis=-1)
 
-def project_G(ex, nu):
+def project_G(ex: Any, nu: Any) -> Any:
     G_nn = np.einsum("...m,...n,...mn->...", nu, nu, ex["G"])
     V = np.einsum("...in,...n->...i", ex["G"][..., 1:, :], nu)       # G_{i n}
     return G_nn, V
 
-def constraints_pointwise(p, pts):
+def constraints_pointwise(p: Any, pts: Any) -> Any:
     s = adm(p, *pts)
     R3 = curvature(s["gam"], s["dgam"], p.ddg(*pts)[..., 1:, 1:, 1:, 1:])["R"]
     Kf = lambda *c: adm(p, *c)["K"]
-    trf = lambda *c: np.einsum("...ij,...ij->...", (a := adm(p, *c))["gi"], a["K"])
+    def trf(*c: Any) -> Any:
+        return np.einsum("...ij,...ij->...", (a := adm(p, *c))["gi"], a["K"])
     H, M = ham_mom(s, R3, grad(Kf, pts, (1, 2, 3), 2), grad(trf, pts, (1, 2, 3), 0))
     return {"H": H, "M": M, "s": s, "nu": n_up(s)}
 
-def adm_evolution_residual(p, pts, T=None):
+def adm_evolution_residual(p: Any, pts: Any, T: Any=None) -> Any:
     """d_t K_ij - RHS_ADM on exact data (should vanish).  d_t K by FD6 in t of K built from exact dg."""
     s = adm(p, *pts)
     gam, gi, K, Gam, al, bu = s["gam"], s["gi"], s["K"], s["Gam"], s["al"], s["bu"]
@@ -424,7 +463,7 @@ def adm_evolution_residual(p, pts, T=None):
     return dtK - rhs
 
 # ---- grid version (own periodic FD) --------------------------------------------------
-def grid_constraints(p, n, order, t0=T0):
+def grid_constraints(p: Any, n: Any, order: Any, t0: Any=T0) -> Any:
     h = 2.0 * np.pi / n
     xs = np.arange(n) * h
     X, Y, Z = np.meshgrid(xs, xs, xs, indexing="ij")
@@ -450,20 +489,20 @@ def grid_constraints(p, n, order, t0=T0):
 # =====================================================================================
 class TestRefSolutions:
     @pytest.mark.parametrize("name", [n for n in ALL_NAMES if n != "mms"])
-    def test_exact_solutions_satisfy_einstein_with_declared_physical_source(self, name):
+    def test_exact_solutions_satisfy_einstein_with_declared_physical_source(self, name: Any) -> Any:
         pts = points_x(name)
         ex = pipe(name).exact(*pts)
         T = source_x(name, pts, ex)
         scale = max(1.0, np.abs(ex["G"]).max())
         assert np.abs(ex["G"] - PI8 * T).max() < 1e-10 * scale
 
-    def test_source_is_not_vacuous_where_it_should_not_be(self):
+    def test_source_is_not_vacuous_where_it_should_not_be(self) -> Any:
         for name in ("rn", "pp_null", "flrw_stiff", "flrw_rad"):
             pts = points_x(name)
             ex = pipe(name).exact(*pts)
             assert np.abs(ex["G"]).max() > 1e-4, name
 
-    def test_wrong_coupling_on_new_solutions_is_visible_to_the_reference(self):
+    def test_wrong_coupling_on_new_solutions_is_visible_to_the_reference(self) -> Any:
         for name in ("rn", "pp_null", "flrw_stiff"):
             pts = points_x(name)
             ex = pipe(name).exact(*pts)
@@ -473,7 +512,7 @@ class TestRefSolutions:
     @pytest.mark.parametrize("name,trace_zero", [("rn", True), ("pp_null", True), ("flrw_rad", True),
                                                  ("flrw_stiff", False), ("flrw_dust", False),
                                                  ("de_sitter", False)])
-    def test_trace_structure_of_physical_sources(self, name, trace_zero):
+    def test_trace_structure_of_physical_sources(self, name: Any, trace_zero: Any) -> Any:
         pts = points_x(name)
         ex = pipe(name).exact(*pts)
         tr = trace_x(ex, source_x(name, pts, ex))
@@ -482,13 +521,13 @@ class TestRefSolutions:
         else:
             assert np.abs(tr).min() > 1e-4
 
-    def test_kerr_has_nonzero_shift_and_ricci_flat(self):
+    def test_kerr_has_nonzero_shift_and_ricci_flat(self) -> Any:
         pts = points_x("kerr_bl")
         s = adm(pipe("kerr_bl"), *pts)
         assert np.abs(s["bu"]).max() > 1e-3                           # genuinely rotating
         assert np.abs(pipe("kerr_bl").exact(*pts)["Ric"]).max() < VANISH
 
-    def test_stiff_fluid_pressure_equals_density_in_G(self):
+    def test_stiff_fluid_pressure_equals_density_in_G(self) -> Any:
         pts = points_x("flrw_stiff")
         ex = pipe("flrw_stiff").exact(*pts)
         t = pts[0]
@@ -500,8 +539,8 @@ class TestRefSolutions:
 
 class TestRefBianchi:
     @staticmethod
-    def divergence(p, fun_lower, pts):
-        def up(*c):
+    def divergence(p: Any, fun_lower: Any, pts: Any) -> Any:
+        def up(*c: Any) -> Any:
             gi = np.linalg.inv(p.g(*c))
             return np.einsum("...ma,...nb,...ab->...mn", gi, gi, fun_lower(*c))
         dup = grad(up, pts, range(4), 2)                              # [e,m,n]
@@ -512,22 +551,22 @@ class TestRefBianchi:
                 + np.einsum("...nml,...ml->...n", Gam, X))
 
     @pytest.mark.parametrize("name", ALL_NAMES)
-    def test_contracted_bianchi_identity(self, name):
+    def test_contracted_bianchi_identity(self, name: Any) -> Any:
         p, pts = pipe(name), points_x(name)
         div = self.divergence(p, lambda *c: p.exact(*c)["G"], pts)
         assert np.abs(div).max() < TOL_FD
 
     @pytest.mark.parametrize("name", [n for n in ALL_NAMES if n != "mms"])
-    def test_physical_source_is_conserved(self, name):
+    def test_physical_source_is_conserved(self, name: Any) -> Any:
         p, pts = pipe(name), points_x(name)
         Tf = lambda *c: source_x(name, c, p.exact(*c))
         assert np.abs(self.divergence(p, Tf, pts)).max() < TOL_FD
 
-    def test_non_conserved_source_is_flagged_by_the_same_test(self):
+    def test_non_conserved_source_is_flagged_by_the_same_test(self) -> Any:
         """Sensitivity: dust with a wrong density power law violates div T = 0."""
         p, pts = pipe("flrw_dust"), points_x("flrw_dust")
 
-        def bad(*c):
+        def bad(*c: Any) -> Any:
             ex = p.exact(*c)
             T = np.zeros_like(ex["g"])
             T[..., 0, 0] = 1.0 / (6 * np.pi * np.asarray(c[0]) ** 1.5)
@@ -536,7 +575,7 @@ class TestRefBianchi:
 
 class TestRefGaussCodazzi:
     @pytest.mark.parametrize("name", ADM_NAMES)
-    def test_constraints_equal_projected_einstein_tensor(self, name):
+    def test_constraints_equal_projected_einstein_tensor(self, name: Any) -> Any:
         p, pts = pipe(name), points_x(name)
         c = constraints_pointwise(p, pts)
         ex = p.exact(*pts)
@@ -545,7 +584,7 @@ class TestRefGaussCodazzi:
         assert np.abs(c["M"] + V).max() < TOL_FD
 
     @pytest.mark.parametrize("name", ADM_NAMES)
-    def test_hamiltonian_and_momentum_vanish_with_physical_source(self, name):
+    def test_hamiltonian_and_momentum_vanish_with_physical_source(self, name: Any) -> Any:
         p, pts = pipe(name), points_x(name)
         c = constraints_pointwise(p, pts)
         ex = p.exact(*pts)
@@ -555,7 +594,7 @@ class TestRefGaussCodazzi:
         assert np.abs(c["H"] - 16 * np.pi * rho).max() < TOL_FD
         assert np.abs(c["M"] - PI8 * pi).max() < TOL_FD
 
-    def test_constraint_check_is_sensitive_to_wrong_source(self):
+    def test_constraint_check_is_sensitive_to_wrong_source(self) -> Any:
         p, pts = pipe("mms"), points_x("mms")
         c = constraints_pointwise(p, pts)
         ex = p.exact(*pts)
@@ -565,21 +604,21 @@ class TestRefGaussCodazzi:
 
 class TestRefADMEvolution:
     @pytest.mark.parametrize("name", ADM_NAMES)
-    def test_adm_K_evolution_equation_holds_on_exact_solutions(self, name):
+    def test_adm_K_evolution_equation_holds_on_exact_solutions(self, name: Any) -> Any:
         p, pts = pipe(name), points_x(name)
         ex = p.exact(*pts)
         T = source_x(name, pts, ex)
         res = adm_evolution_residual(p, pts, T)
         assert np.abs(res).max() < 1e-6
 
-    def test_evolution_check_is_sensitive_to_missing_matter_and_shift_terms(self):
+    def test_evolution_check_is_sensitive_to_missing_matter_and_shift_terms(self) -> Any:
         p, pts = pipe("mms"), points_x("mms")
         assert np.abs(adm_evolution_residual(p, pts, None)).max() > 1e-4          # matter dropped
         ex = p.exact(*pts)
         T = source_x("mms", pts, ex)
         assert np.abs(adm_evolution_residual(p, pts, 0.8 * T)).max() > 1e-4       # wrong coupling
 
-    def test_lie_derivative_term_matters_for_kerr(self):
+    def test_lie_derivative_term_matters_for_kerr(self) -> Any:
         """Kerr has beta != 0: dropping L_beta K must break the equation (guards the shift algebra)."""
         p, pts = pipe("kerr_bl"), points_x("kerr_bl")
         s = adm(p, *pts)
@@ -588,13 +627,17 @@ class TestRefADMEvolution:
 
 class TestRefBSSN:
     @pytest.mark.parametrize("name", ["mms", "flat_disguised", "kerr_bl", "schw_pg", "flrw_stiff", "pp_vac"])
-    def test_conformal_decomposition_identities(self, name):
+    def test_conformal_decomposition_identities(self, name: Any) -> Any:
         p, pts = pipe(name), points_x(name)
         s = adm(p, *pts)
-        gamf = lambda *c: adm(p, *c)["gam"]
-        phif = lambda *c: np.log(np.linalg.det(gamf(*c))) / 12.0
-        gtf = lambda *c: np.exp(-4.0 * phif(*c))[..., None, None] * gamf(*c)
-        gtif = lambda *c: np.linalg.inv(gtf(*c))
+        def gamf(*c: Any) -> Any:
+            return adm(p, *c)["gam"]
+        def phif(*c: Any) -> Any:
+            return np.log(np.linalg.det(gamf(*c))) / 12.0
+        def gtf(*c: Any) -> Any:
+            return np.exp(-4.0 * phif(*c))[..., None, None] * gamf(*c)
+        def gtif(*c: Any) -> Any:
+            return np.linalg.inv(gtf(*c))
         phi, gt = phif(*pts), gtf(*pts)
         assert np.abs(np.linalg.det(gt) - 1.0).max() < 1e-12                       # det gt = 1
         dgt, ddgt = grad(gtf, pts, (1, 2, 3), 2), hess(gtf, pts, 2)
@@ -628,9 +671,9 @@ class TestRefBSSN:
 # ---- puncture initial data ---------------------------------------------------------
 PUNCT = ((1.0, (0.0, 0.0, 0.0)), (0.5, (3.0, 0.0, 0.0)))
 
-def _punct_points(seed=7, n=40, dmin=1.5):
+def _punct_points(seed: Any=7, n: Any=40, dmin: Any=1.5) -> tuple[Any, ...]:
     rng = np.random.default_rng(seed)
-    out = []
+    out: list[Any] = []
     while len(out) < n:
         q = rng.uniform(-4, 6, 3)
         if all(np.linalg.norm(q - np.array(c)) > dmin for _, c in PUNCT):
@@ -638,13 +681,13 @@ def _punct_points(seed=7, n=40, dmin=1.5):
     q = np.array(out)
     return q[:, 0], q[:, 1], q[:, 2]
 
-def _psi(x, y, z, power=1.0):
+def _psi(x: Any, y: Any, z: Any, power: Any=1.0) -> Any:
     s = 1.0
     for m, c in PUNCT:
         s = s + m / (2.0 * np.sqrt((x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2)) ** power
     return s
 
-def _by_tilde(x, y, z):
+def _by_tilde(x: Any, y: Any, z: Any) -> Any:
     """Bowen-York: linear momentum on puncture 1, spin on puncture 2 (conformally flat, trace-free)."""
     P = np.array([0.3, -0.2, 0.5])
     S = np.array([0.1, 0.4, -0.3])
@@ -665,33 +708,37 @@ def _by_tilde(x, y, z):
         out = out + A
     return out
 
-def _momentum_from_funcs(gamf, Kf, pts, axes=(0, 1, 2)):
+def _momentum_from_funcs(gamf: Any, Kf: Any, pts: Any, axes: Any=(0, 1, 2)) -> Any:
     gam = gamf(*pts)
     gi = np.linalg.inv(gam)
     dgam = grad(gamf, pts, axes, 2)
     Gam = christoffel(gi, dgam)
     K, dK = Kf(*pts), grad(Kf, pts, axes, 2)
     DK = dK - np.einsum("...lki,...lj->...kij", Gam, K) - np.einsum("...lkj,...il->...kij", Gam, K)
-    trf = lambda *c: np.einsum("...ij,...ij->...", np.linalg.inv(gamf(*c)), Kf(*c))
+    def trf(*c: Any) -> Any:
+        return np.einsum("...ij,...ij->...", np.linalg.inv(gamf(*c)), Kf(*c))
     return np.einsum("...jk,...jki->...i", gi, DK) - grad(trf, pts, axes, 0), K
 
 class TestRefInitialData:
     @staticmethod
-    def _R3(power):
-        gamf = lambda x, y, z: (_psi(x, y, z, power) ** 4)[..., None, None] * np.eye(3)
+    def _R3(power: Any) -> Any:
+        def gamf(x: Any, y: Any, z: Any) -> Any:
+            return (_psi(x, y, z, power) ** 4)[..., None, None] * np.eye(3)
         pts = _punct_points()
         ex = curvature(gamf(*pts), grad(gamf, pts, (0, 1, 2), 2), hess(gamf, pts, 2, axes=(0, 1, 2)))
         return ex["R"]
 
-    def test_brill_lindquist_time_symmetric_data_has_vanishing_hamiltonian_constraint(self):
+    def test_brill_lindquist_time_symmetric_data_has_vanishing_hamiltonian_constraint(self) -> Any:
         assert np.abs(self._R3(1.0)).max() < TOL_FD                     # K=0 => H = R3
 
-    def test_non_harmonic_conformal_factor_violates_it(self):
+    def test_non_harmonic_conformal_factor_violates_it(self) -> Any:
         assert np.abs(self._R3(2.0)).max() > 1e-3                       # sensitivity control
 
-    def test_bowen_york_data_satisfies_momentum_constraint_on_puncture_background(self):
-        gamf = lambda x, y, z: (_psi(x, y, z) ** 4)[..., None, None] * np.eye(3)
-        Kf = lambda x, y, z: _by_tilde(x, y, z) * (_psi(x, y, z) ** -2)[..., None, None]
+    def test_bowen_york_data_satisfies_momentum_constraint_on_puncture_background(self) -> Any:
+        def gamf(x: Any, y: Any, z: Any) -> Any:
+            return (_psi(x, y, z) ** 4)[..., None, None] * np.eye(3)
+        def Kf(x: Any, y: Any, z: Any) -> Any:
+            return _by_tilde(x, y, z) * (_psi(x, y, z) ** -2)[..., None, None]
         pts = _punct_points()
         M, K = _momentum_from_funcs(gamf, Kf, pts)
         assert np.abs(K).max() > 1e-4
@@ -699,16 +746,18 @@ class TestRefInitialData:
         trK = np.einsum("...ij,...ij->...", np.linalg.inv(gamf(*pts)), K)
         assert np.abs(trK).max() < 1e-12                                 # maximal slice
 
-    def test_wrong_conformal_weight_of_K_violates_momentum_constraint(self):
-        gamf = lambda x, y, z: (_psi(x, y, z) ** 4)[..., None, None] * np.eye(3)
-        Kf = lambda x, y, z: _by_tilde(x, y, z) * (_psi(x, y, z) ** -1)[..., None, None]
+    def test_wrong_conformal_weight_of_K_violates_momentum_constraint(self) -> Any:
+        def gamf(x: Any, y: Any, z: Any) -> Any:
+            return (_psi(x, y, z) ** 4)[..., None, None] * np.eye(3)
+        def Kf(x: Any, y: Any, z: Any) -> Any:
+            return _by_tilde(x, y, z) * (_psi(x, y, z) ** -1)[..., None, None]
         M, _ = _momentum_from_funcs(gamf, Kf, _punct_points())
         assert np.abs(M).max() > 1e-3
 
 class TestRefGridConstraints:
     @pytest.mark.parametrize("order,band", [(4, BAND4), (6, BAND6)])
     @pytest.mark.parametrize("name", ["flat_disguised", "mms"])
-    def test_constraint_residuals_converge_at_design_order(self, name, order, band):
+    def test_constraint_residuals_converge_at_design_order(self, name: Any, order: Any, band: Any) -> Any:
         """Own-FD Hamiltonian/momentum constraint vs EXACT projections of 4D G (0 for vacuum).
         (gauge_wave is deliberately absent: with one non-trivial K component its constraints hold
         identically, even discretely, so there is no error to converge.)"""
@@ -727,30 +776,32 @@ class TestRefGridConstraints:
 # ---- method-of-lines evolution -------------------------------------------------------
 GW_A = 0.2
 
-def _fd1p(f, h):
+def _fd1p(f: Any, h: Any) -> Any:
     return (8 * (np.roll(f, -1) - np.roll(f, 1)) - (np.roll(f, -2) - np.roll(f, 2))) / (12 * h)
 
-def _fd2p(f, h):
+def _fd2p(f: Any, h: Any) -> Any:
     return (-np.roll(f, -2) + 16 * np.roll(f, -1) - 30 * f + 16 * np.roll(f, 1) - np.roll(f, 2)) / (12 * h * h)
 
-def gw_exact(x, t):
+def gw_exact(x: Any, t: Any) -> Any:
     """gauge wave: lapse a=sqrt(H), g_xx=H, K_xx=-d_t H/(2a)."""
     H = 1 - GW_A * np.sin(x - t)
     al = np.sqrt(H)
     return H, al, -(GW_A * np.cos(x - t)) / (2 * al)
 
-def gw_rhs(gam, al, K, h):
+def gw_rhs(gam: Any, al: Any, K: Any, h: Any) -> Any:
     """1D ADM, zero shift, harmonic slicing  d_t a = -a^2 K,  K = K_xx/g_xx."""
     dg, da, dda = _fd1p(gam, h), _fd1p(al, h), _fd2p(al, h)
     return (-2 * al * K, -al ** 2 * K / gam, -dda + dg / (2 * gam) * da - al * K ** 2 / gam)
 
-def gw_evolve(n, t_end, cfl=0.2):
+def gw_evolve(n: Any, t_end: Any, cfl: Any=0.2) -> Any:
     h = 2 * np.pi / n
     x = np.arange(n) * h
     u = np.array(gw_exact(x, 0.0))
     steps = int(math.ceil(t_end / (cfl * h)))
     dt = t_end / steps
-    f = lambda v: np.array(gw_rhs(v[0], v[1], v[2], h))
+    def f(v: Any) -> Any:
+        return np.array(gw_rhs(v[0], v[1], v[2], h))
+
     for _ in range(steps):
         k1 = f(u)
         k2 = f(u + 0.5 * dt * k1)
@@ -760,7 +811,7 @@ def gw_evolve(n, t_end, cfl=0.2):
     return u, np.array(gw_exact(x, t_end))
 
 class TestRefEvolution:
-    def test_rhs_on_exact_data_matches_exact_time_derivatives_at_design_order(self):
+    def test_rhs_on_exact_data_matches_exact_time_derivatives_at_design_order(self) -> Any:
         t, x = sp.symbols("t x", real=True)
         H = 1 - sp.Rational(1, 5) * sp.sin(x - t)
         al = sp.sqrt(H)
@@ -779,7 +830,7 @@ class TestRefEvolution:
         rate = math.log(errs[-2] / errs[-1]) / math.log(ns[-1] / ns[-2])
         assert BAND4[0] <= rate <= BAND4[1], (errs, rate)
 
-    def test_gauge_wave_evolution_converges_to_exact_solution_at_fourth_order(self):
+    def test_gauge_wave_evolution_converges_to_exact_solution_at_fourth_order(self) -> Any:
         ns = (32, 48, 64, 96)
         errs = []
         for n in ns:
@@ -789,13 +840,13 @@ class TestRefEvolution:
         rate = math.log(errs[-2] / errs[-1]) / math.log(ns[-1] / ns[-2])
         assert BAND4[0] <= rate <= BAND4[1], (errs, rate)
 
-    def test_evolution_test_is_sensitive_to_a_wrong_gauge_condition(self):
+    def test_evolution_test_is_sensitive_to_a_wrong_gauge_condition(self) -> Any:
         """Control: swap harmonic slicing for 1+log-like d_t a = -2 a K -> must NOT track exact."""
         n, h = 64, 2 * np.pi / 64
         x = np.arange(n) * h
         u = np.array(gw_exact(x, 0.0))
 
-        def f(v):
+        def f(v: Any) -> Any:
             r = list(gw_rhs(v[0], v[1], v[2], h))
             r[1] = -2 * v[1] * v[2] / v[0]
             return np.array(r)
@@ -808,10 +859,10 @@ class TestRefEvolution:
 # =====================================================================================
 # 5. LEVEL 2 -- bridge to the framework
 # =====================================================================================
-def expect_max(res):
+def expect_max(res: Any) -> Any:
     return float(np.abs(res).max())
 
-def expect_stats(res):
+def expect_stats(res: Any) -> Any:
     """Unnormalised elementwise max / mean / rms over all components (paper's convention)."""
     a = np.abs(res)
     M = float(a.max())
@@ -822,7 +873,7 @@ def expect_stats(res):
 
 class TestOperatorBridge:
     @pytest.mark.parametrize("name", list(NEW_NAMES))
-    def test_op01_and_op02_vanish_on_new_physical_solutions(self, session_harness, name):
+    def test_op01_and_op02_vanish_on_new_physical_solutions(self, session_harness: Any, name: Any) -> Any:
         """Kerr, PG-Schwarzschild, RN(Maxwell), stiff/radiation FLRW, pp-wave vacuum + null dust."""
         h = session_harness
         pts = points_x(name)
@@ -834,7 +885,7 @@ class TestOperatorBridge:
                           T_tr=h.trace_for_op02(F(ex["g"]), F(T))))
         assert a < 1e-10 * scale and b < 1e-10 * scale, (name, a, b)
 
-    def test_op02_trace_term_matters_on_stiff_fluid_but_not_on_traceless_sources(self, session_harness):
+    def test_op02_trace_term_matters_on_stiff_fluid_but_not_on_traceless_sources(self, session_harness: Any) -> Any:
         h = session_harness
         for name, matters in (("flrw_stiff", True), ("rn", False), ("pp_null", False)):
             pts = points_x(name)
@@ -850,7 +901,7 @@ class TestOperatorBridge:
                 assert got < 1e-10, name
 
     @pytest.mark.parametrize("kind", ["energy_density", "momentum_density"])
-    def test_constraint_violating_source_is_reported_with_predicted_magnitude(self, session_harness, kind):
+    def test_constraint_violating_source_is_reported_with_predicted_magnitude(self, session_harness: Any, kind: Any) -> Any:
         """Add delta*(n n) (Hamiltonian-type) or delta*(n w + w n) (momentum-type) to the source.
         Residual is -8 pi * delta-term, so OP_01 must report it exactly (a*a resp. a*|w|max)."""
         h = session_harness
@@ -875,7 +926,7 @@ class TestOperatorBridge:
         for key, val in expect_stats(res).items():                              # mean / rms too
             assert h.stat(rec, key) == pytest.approx(val, rel=RTOL, abs=1e-14), key
 
-    def test_residual_is_zero_in_every_chart_of_the_same_vacuum_geometry(self, session_harness):
+    def test_residual_is_zero_in_every_chart_of_the_same_vacuum_geometry(self, session_harness: Any) -> Any:
         """Schwarzschild in Schwarzschild vs Painleve-Gullstrand coordinates, Kerr in BL: all vacuum."""
         h = session_harness
         for name in ("schwarzschild", "schw_pg", "kerr_bl"):
@@ -884,7 +935,7 @@ class TestOperatorBridge:
             rec = h.eval("OP_01", G=F(ex["G"]), T=F(np.zeros_like(ex["G"])))
             assert h.stat(rec) < VANISH, name
 
-    def test_harness_exposes_the_einstein_operator_surface(self, session_harness):
+    def test_harness_exposes_the_einstein_operator_surface(self, session_harness: Any) -> Any:
         """The public harness surface the reference core above judges must be live: OP_03..OP_06
         and the coupled ADM union bound on the engine, and the field-level evaluators
         (Hamiltonian, momentum, ADM system, 4D Einstein tensor) exported at module scope."""
@@ -903,7 +954,7 @@ class TestOperatorBridge:
 # sanitised ResidualAuditRecord escapes.
 # =====================================================================================
 class TestOP11Curvature4D:
-    def _fields(self, name, n):
+    def _fields(self, name: Any, n: Any) -> Any:
         """Metric and its exact time derivatives on an n^3 spatial grid at t = T0."""
         h = 2.0 * np.pi / n
         xs = np.arange(n) * h
@@ -915,14 +966,14 @@ class TestOP11Curvature4D:
                     dtt_g=F(np.moveaxis(p.ddg(Tt, X, Y, Z)[..., 0, 0, :, :], (-2, -1), (0, 1))))
 
     @staticmethod
-    def _run(harness, scheme, d, g=None, T=None, **kw):
+    def _run(harness: Any, scheme: Any, d: Any, g: Any=None, T: Any=None, **kw: Any) -> Any:
         """Evaluate OP_11 on ``scheme`` at the spacing recorded in ``d``."""
         harness.use(scheme, dx=d["h"], target_dim=9)
         return harness.eval("OP_11", g=d["g"] if g is None else g, T=T,
                             dt_g=d["dt_g"], dtt_g=d["dtt_g"], **kw)
 
     @pytest.mark.parametrize("scheme", OP11_SCHEMES)
-    def test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme(self, session_harness, scheme):
+    def test_flat_spacetime_is_exactly_zero_on_every_differentiation_scheme(self, session_harness: Any, scheme: Any) -> Any:
         """Minkowski has G = 0 and no T, so the residual is identically zero regardless of
         stencil -- the sharpest scheme-independence statement available."""
         n = 8
@@ -934,7 +985,7 @@ class TestOP11Curvature4D:
         assert session_harness.stat(rec, "rms_residual") == 0.0, scheme
         assert getattr(rec, "status") == "PASS", (scheme, getattr(rec, "status"))
 
-    def test_hso_encapsulation_exposes_only_a_sanitised_record(self, session_harness):
+    def test_hso_encapsulation_exposes_only_a_sanitised_record(self, session_harness: Any) -> Any:
         """No internal HSO state may leak: the record carries a token and no density matrix."""
         rec = self._run(session_harness, "fd4", self._fields("gauge_wave", 8))
         tok = getattr(rec, "latent_operator_token", None)
@@ -945,21 +996,21 @@ class TestOP11Curvature4D:
         assert float(getattr(rec, "latent_hs_norm")) > 0.0
 
     @pytest.mark.parametrize("name", ["flat_disguised", "gauge_wave"])
-    def test_all_four_health_gates_pass_on_exact_vacuum_metrics(self, session_harness, name):
+    def test_all_four_health_gates_pass_on_exact_vacuum_metrics(self, session_harness: Any, name: Any) -> Any:
         rec = self._run(session_harness, "fd4", self._fields(name, 16))
         gates = rec.metadata["gates"]
         assert set(gates) == {"metric_symmetry", "inverse_backward_err", "commutation",
                               "trace_reversal"}, gates
         assert all(gates.values()), gates
 
-    def test_spectral_scheme_drives_the_residual_to_round_off_on_vacuum(self, session_harness):
+    def test_spectral_scheme_drives_the_residual_to_round_off_on_vacuum(self, session_harness: Any) -> Any:
         """Both suite metrics are exact vacuum, so any residual is pure discretisation error and
         must vanish as the stencil improves.  The Fourier engine has no truncation error at all,
         so it must reach machine zero -- proof the metric really is flat, not merely quiet."""
         rec = self._run(session_harness, "fft", self._fields("gauge_wave", 24))
         assert session_harness.stat(rec) < 1e-10
 
-    def test_disguised_flat_residual_is_fd4_truncation_not_error(self, session_harness):
+    def test_disguised_flat_residual_is_fd4_truncation_not_error(self, session_harness: Any) -> Any:
         """flat_disguised has off-diagonal, time-varying components, so the report is genuine
         FD4 truncation.  It must stay small, and must shrink under a finer grid."""
         errs = [session_harness.stat(self._run(session_harness, "fd4", self._fields("flat_disguised", n)))
@@ -967,7 +1018,7 @@ class TestOP11Curvature4D:
         assert errs[-1] < 5e-3, errs
         assert errs[-1] < errs[0], errs
 
-    def test_both_christoffel_derivative_methods_agree_in_magnitude(self, session_harness):
+    def test_both_christoffel_derivative_methods_agree_in_magnitude(self, session_harness: Any) -> Any:
         """Method A (differentiate Gamma) and Method B (chain rule on g^{-1}) are distinct
         discretisations; they must agree to well under an order of magnitude."""
         d = self._fields("flat_disguised", 16)
@@ -983,7 +1034,7 @@ class TestOP11Curvature4D:
             ("fd6", 6.0),
         ],
     )
-    def test_residual_converges_at_the_design_order_of_each_stencil(self, session_harness, scheme, order):
+    def test_residual_converges_at_the_design_order_of_each_stencil(self, session_harness: Any, scheme: Any, order: Any) -> Any:
         """The engines are independent discretisations of the *same* continuous residual,
         so their disagreement is truncation error and must carry each stencil's design order:
         FD4 -> 4, FD6 -> 6.  This simultaneously proves scheme independence (they converge to a
@@ -996,7 +1047,7 @@ class TestOP11Curvature4D:
             rate = np.log2(errs[i] / errs[i + 1]) / np.log2(ns[i + 1] / ns[i])
             assert rate > order - 0.6, (scheme, i, rate, errs)
 
-    def test_spectral_engine_converges_exponentially(self, session_harness):
+    def test_spectral_engine_converges_exponentially(self, session_harness: Any) -> Any:
         """A Fourier stencil on a periodic metric has no truncation error, so the residual must
         collapse far faster than any finite-difference order -- the strongest available evidence
         that the 4D assembly is consistent with the continuum operator."""
@@ -1007,7 +1058,7 @@ class TestOP11Curvature4D:
             rate = np.log2(errs[0] / errs[1]) / np.log2(16 / 12)
             assert rate > 8.0, (rate, errs)
 
-    def test_status_reports_background_when_residual_is_macroscopic(self, session_harness):
+    def test_status_reports_background_when_residual_is_macroscopic(self, session_harness: Any) -> Any:
         """A deliberately wrong metric must not be labelled PASS.  Perturbing a component by
         O(1) while keeping the derivatives exact injects a finite G, so the status gate and
         the residual-magnitude gate must both react."""
@@ -1019,7 +1070,7 @@ class TestOP11Curvature4D:
         assert session_harness.stat(rec) > 1e-6
         assert getattr(rec, "status") == "EVALUATED_ON_BACKGROUND"
 
-    def test_non_finite_metric_is_rejected_rather_than_silently_zeroed(self, session_harness):
+    def test_non_finite_metric_is_rejected_rather_than_silently_zeroed(self, session_harness: Any) -> Any:
         """A NaN anywhere in the metric must poison the report: either the operator refuses
         to evaluate, or it returns a non-finite residual that is not labelled PASS.  What it
         must never do is quietly report a clean residual."""
@@ -1033,7 +1084,7 @@ class TestOP11Curvature4D:
         assert not np.isfinite(session_harness.stat(rec)), "NaN metric was silently zeroed"
         assert getattr(rec, "status") != "PASS", getattr(rec, "status")
 
-    def test_passing_calls_do_not_accumulate_diagnostics(self, session_harness):
+    def test_passing_calls_do_not_accumulate_diagnostics(self, session_harness: Any) -> Any:
         """Repeated healthy calls through a single engine must not append to its self-check
         warning log.  The call is a genuine residual because the source is supplied -- the
         always-vacuum ``gauge_wave`` metric is skipped here precisely because its degenerate
@@ -1054,7 +1105,7 @@ class TestOP11Curvature4D:
         check = eng.run_self_check(verbose=False)
         assert check["warnings_count"] == 0, check["warnings"]
 
-    def test_matter_source_is_coupled_through_op11(self, session_harness):
+    def test_matter_source_is_coupled_through_op11(self, session_harness: Any) -> Any:
         """mms is non-vacuum: withholding T leaves the full O(1) curvature in the residual,
         whereas supplying the physical source F(ex["G"]) / (8 pi) cancels it down to the FD4
         truncation error, which shrinks ~4th-order under refinement.  The matter coupling is
@@ -1081,7 +1132,7 @@ class TestOP11Curvature4D:
         ratio = src[coarse] / src[fine]              # ~16x ideal for 4th order
         assert ratio > 4.0, (src[coarse], src[fine], ratio)
 
-    def test_curved_off_origin_one_sided_grid_with_per_axis_spacings(self, session_harness):
+    def test_curved_off_origin_one_sided_grid_with_per_axis_spacings(self, session_harness: Any) -> Any:
         """Schwarzschild on r in [4, 10], theta in [0.5, 2.5], phi in [0.2, 2.2] with distinct
         per-axis spacings and one-sided boundaries.  The grid stays clear of r = 2M.  The
         global max residual includes the two one-sided boundary planes, so the contract is

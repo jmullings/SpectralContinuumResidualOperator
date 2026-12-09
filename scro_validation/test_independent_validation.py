@@ -18,13 +18,14 @@ import copy
 import json
 import math
 import threading
+from typing import Any
 
 import numpy as np
 import pytest
 
 from . import SCRO, flat_metric, record_dict
 
-from server.scro_harness_core import (
+from scro_harness import (
     SCROHarness,
     interior_slice,
 )
@@ -652,7 +653,7 @@ def test_every_operator_is_reachable_through_the_published_abi() -> None:
     class Delegating(H.StandardGridSCRO):
         calls = 0
 
-        def _op(self, code: int, *arrays: np.ndarray) -> H.SCROResidualRecord:
+        def _op(self: Any, code: int, *arrays: np.ndarray) -> H.SCROResidualRecord:
             type(self).calls += 1
             return H.StandardGridSCRO._op(self, code, *arrays)
 

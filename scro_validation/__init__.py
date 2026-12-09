@@ -1,7 +1,7 @@
 """Shared fixtures for the SCRO binary validation suite.
 
 ``scro.rs`` has been removed: the folder now ships only the compiled image
-(``libscro.dylib``) plus the thin FFI harness.  Every assertion here therefore
+(the host SCRO artefact) plus the thin FFI harness.  Every assertion here therefore
 validates the *binary through its published C ABI*, never the (now absent)
 source.  The harness is used only as a transport -- the proprietary HSO/SWI
 operator maths stays inside the dylib.
@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
 import os
 import sys
 from collections.abc import Sequence
@@ -49,7 +50,72 @@ import scro_harness as SCRO  # noqa: E402
 __all__ = [
     "SCRO", "SCRO_DIR", "EXPECTED_ABI_VERSION", "EXPECTED_SYMBOLS", "library",
     "symmetric3", "symmetric4", "flat_metric", "record_dict",
+    "AbiError", "GATE_KEYS", "GATE_STATUSES", "assert_gate_schema", "jsonable",
 ]
+
+
+#: Re-exported, not redefined: ``scro_harness`` raises this class, so a caller that
+#: imports it from here and a caller that imports it from the harness must catch the
+#: *same* exception type.
+AbiError = SCRO.AbiError
+
+
+#: The exact key set of a gate record (``additionalProperties: false``).
+GATE_KEYS = frozenset({"status", "detail", "metrics", "thresholds", "evidence"})
+
+#: Every ``status`` a gate record may carry.
+GATE_STATUSES = frozenset({"PASS", "FAIL", "NOT_ASSESSED", "PROVISIONAL", "KNOWN GAP"})
+
+
+def assert_gate_schema(gate: Any, name: str = "<gate>") -> None:
+    """Assert ``gate`` is a well-formed 5-key gate record.
+
+    Every emitted gate record passes through here before it reaches a certificate, so a
+    malformed record fails at its origin rather than after it has been written to disk.
+    """
+    if not isinstance(gate, dict):
+        raise AssertionError(f"{name}: gate record must be a dict, got {type(gate).__name__}")
+    if set(gate) != GATE_KEYS:
+        raise AssertionError(
+            f"{name}: gate record keys drifted; "
+            f"missing={sorted(GATE_KEYS - set(gate))}, unexpected={sorted(set(gate) - GATE_KEYS)}"
+        )
+    if gate["status"] not in GATE_STATUSES:
+        raise AssertionError(
+            f"{name}: status {gate['status']!r} not in {sorted(GATE_STATUSES)}"
+        )
+    if not isinstance(gate["detail"], str):
+        raise AssertionError(f"{name}: detail must be a string")
+    for key in ("metrics", "thresholds", "evidence"):
+        if not isinstance(gate[key], dict):
+            raise AssertionError(f"{name}: {key} must be a dict, got {type(gate[key]).__name__}")
+
+
+def jsonable(obj: Any) -> Any:
+    """Deep-copy ``obj`` into RFC-8259 JSON data, mapping every non-finite float to ``None``.
+
+    ``json.dumps(..., allow_nan=False)`` refuses NaN/Infinity, but a residual of ``nan`` is a
+    real measurement outcome.  Scrubbing to ``None`` (JSON ``null``) keeps the document valid
+    while preserving the distinction between "measured as non-finite" and "absent".
+    """
+    if isinstance(obj, dict):
+        return {(str(k)): jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [jsonable(v) for v in obj]
+    if isinstance(obj, (bool, np.bool_)):
+        return bool(obj)
+    if isinstance(obj, (int, np.integer)):
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        value = float(obj)
+        return value if math.isfinite(value) else None
+    if isinstance(obj, np.ndarray):
+        return [jsonable(v) for v in obj.ravel().tolist()]
+    if isinstance(obj, str) or obj is None:
+        return obj
+    if hasattr(obj, "item"):  # remaining numpy scalars
+        return jsonable(obj.item())
+    raise TypeError(f"jsonable: {type(obj).__name__} is not JSON-serialisable")
 
 # ---- the published ABI, frozen at version 1 ------------------------------------------
 EXPECTED_ABI_VERSION = 1

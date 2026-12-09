@@ -17,6 +17,8 @@ import pytest
 
 from tests.conftest import SCRO_DIR, _load_harness
 
+VALIDATION_DIR = os.path.join(str(SCRO_DIR), "scro_validation")
+
 # Keep in step with ``scro_harness._SELFTEST_ENV``; asserted by a test below.
 _SELFTEST_ENV = "SCRO_SELFTEST_CHILD"
 
@@ -81,7 +83,7 @@ def _parse_counts(summary: str) -> dict:
 
 def test_every_shipped_suite_is_discovered(harness):
     suites = harness.discover_validation_suites()
-    assert set(suites) == {
+    for expected in (
         "historical_validation",
         "present_validation",
         "independent_validation",
@@ -91,8 +93,22 @@ def test_every_shipped_suite_is_discovered(harness):
         "einstein_validation",
         "harness_discriminating",
         "harness_unit_tests",
-    }
+    ):
+        assert expected in suites, expected
     assert all(suites.values())
+
+
+def test_discovery_covers_every_test_module_on_disk(harness):
+    # A suite that lands on disk but is never discovered is silently de-certified, which is
+    # exactly how OP_19 went untested by ``--self-test``.  Discovery must be directory-driven.
+    on_disk = {
+        name[len("test_"):-len(".py")]
+        for name in os.listdir(VALIDATION_DIR)
+        if name.startswith("test_") and name.endswith(".py")
+    }
+    assert on_disk <= set(harness.discover_validation_suites()), (
+        f"undiscovered suites: {sorted(on_disk - set(harness.discover_validation_suites()))}"
+    )
 
 
 def test_discovery_maps_each_validation_suite_onto_one_module(harness):
@@ -253,18 +269,13 @@ def test_certificate_is_a_passing_run(certificate):
 
 
 def test_certificate_reports_every_passing_suite_in_order(certificate):
+    harness_mod = _load_harness()
     suites = certificate["suites"]
-    assert [s["suite"] for s in suites] == [
-        "historical_validation",
-        "present_validation",
-        "independent_validation",
-        "dahlberg_plasma_validation",
-        "literature_crossvalidation",
-        "symbolic_equations",
-        "einstein_validation",
-        "harness_discriminating",
-        "harness_unit_tests",
-    ]
+    # Derive the expected roster from discovery rather than a frozen literal, so a newly
+    # added suite is certified (and asserted here) instead of being silently skipped.
+    expected = list(harness_mod.discover_validation_suites())
+    assert [s["suite"] for s in suites] == expected
+    assert set(expected) >= set(harness_mod._SUITE_ORDER)
     for suite in suites:
         assert suite["failed"] is False, suite
         assert suite["returncode"] == 0
@@ -290,15 +301,17 @@ def test_certificate_licence_block_matches_the_class_constant(certificate):
     assert isinstance(certificate["licence"]["expired_today"], bool)
 
 
-def test_certificate_hashes_both_the_binary_and_the_harness(certificate):
+def test_certificate_hashes_both_the_binary_and_the_harness(certificate, harness):
     artifacts = certificate["artifacts"]
-    assert set(artifacts) == {"scro_harness.py", "libscro.dylib"}
+    # The artefact is named after whichever platform library actually loaded, so the
+    # certificate stays valid on macOS (libscro.dylib) as well as Linux (libscro.so).
+    assert set(artifacts) == {"scro_harness.py", os.path.basename(harness._find_library())}
     assert all(len(d) == 64 for d in artifacts.values())
 
 
 def test_certificate_binary_hash_matches_the_file_on_disk(certificate, harness):
-    expected = harness._sha256_file(os.path.join(str(SCRO_DIR), "libscro.dylib"))
-    assert certificate["artifacts"]["libscro.dylib"] == expected
+    expected = harness._sha256_file(harness._find_library())
+    assert certificate["artifacts"][os.path.basename(harness._find_library())] == expected
 
 
 def test_certificate_harness_hash_matches_the_file_on_disk(certificate, harness):
@@ -384,7 +397,8 @@ def test_verification_rejects_a_tampered_test_count(harness, certificate, tmp_pa
 
 def test_verification_rejects_a_tampered_artefact_hash(harness, certificate, tmp_path):
     forged = json.loads(json.dumps(certificate))
-    forged["artifacts"]["libscro.dylib"] = "0" * 64
+    binary = next(name for name in forged["artifacts"] if name != "scro_harness.py")
+    forged["artifacts"][binary] = "0" * 64
     forged["certificate_sha256"] = harness._certificate_hash(forged)
     path = tmp_path / "cert.json"
     path.write_text(json.dumps(forged), encoding="utf-8")

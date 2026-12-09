@@ -18,6 +18,7 @@ Everything is exact (rational / symbolic), so no tolerances are involved.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import pytest
 
@@ -29,7 +30,7 @@ sp = sympy
 # eq:fd4 / eq:fd6 / eq:fd4_d2 -- stencil weights and formal order
 # =====================================================================================
 
-def _stencil_order(offsets, weights, derivative_order: int) -> int:
+def _stencil_order(offsets: Any, weights: Any, derivative_order: int) -> int:
     """Smallest ``p`` for which the stencil fails to be exact on ``x**p``.
 
     A stencil that annihilates every polynomial below degree ``d`` and integrates up to
@@ -124,7 +125,7 @@ def test_eq_safe_rms_is_algebraically_the_plain_rms() -> None:
 # eq:adm_kin / eq:adm_ext / eq:jacobian -- coupled ADM residuals
 # =====================================================================================
 
-def test_eq_adm_kin_matches_op05_expression(harness) -> None:
+def test_eq_adm_kin_matches_op05_expression(harness: Any) -> None:
     """eq:adm_kin -- ``E^(gamma)_ij = (dt - L_beta) gamma_ij + 2 alpha K_ij``.
 
     The paper's algebra and the expression SCRO registers for OP_05 are compared as
@@ -142,7 +143,7 @@ def test_eq_adm_kin_matches_op05_expression(harness) -> None:
     assert record.expression == "dt_gamma_ij - lie_beta_gamma_ij + 2 * alpha * K_ij"
 
 
-def test_eq_adm_ext_matches_op06_expression_and_is_linear_in_K(harness) -> None:
+def test_eq_adm_ext_matches_op06_expression_and_is_linear_in_K(harness: Any) -> None:
     """eq:adm_ext -- the extrinsic-curvature residual, and that SCRO's OP_06 agrees.
 
     The paper writes the matter term as ``S_ij - gamma_ij (S - rho)/2``; the ABI spells
@@ -165,7 +166,7 @@ def test_eq_adm_ext_matches_op06_expression_and_is_linear_in_K(harness) -> None:
     assert "8*pi*Matter" in record.expression
 
 
-def test_eq_jacobian_is_twice_alpha_identity(harness) -> None:
+def test_eq_jacobian_is_twice_alpha_identity(harness: Any) -> None:
     """eq:jacobian -- ``J_{gamma,K} = d E^(gamma) / dK = 2 alpha I_6``.
 
     Differentiated symbolically from eq:adm_kin, then confirmed against the ABI by

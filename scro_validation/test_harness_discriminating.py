@@ -35,7 +35,7 @@ from typing import Any, Callable, Dict, Iterator
 import numpy as np
 import pytest
 
-from server.scro_harness_core import SCROHarness, _looks_like_engine, harness_kwargs, lookup
+from scro_harness import SCROHarness, _looks_like_engine, harness_kwargs, lookup
 from .test_dahlberg_plasma_validation import (
     test_dahlberg_steps2_to5_dynamic_residual_converges_at_stencil_order,
 )
@@ -86,13 +86,13 @@ class _MutantHarness(SCROHarness):
     engine's own operand names, so a mutant here cannot be fooled by a rename.
     """
 
-    def __init__(self, mutant: Callable[[str, Dict[str, Any]], Dict[str, Any]],
+    def __init__(self: Any, mutant: Callable[[str, Dict[str, Any]], Dict[str, Any]],
                  **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._mutant = mutant
         self._in_mutant = False
 
-    def op(self, name: str, *args: Any, engine: Any = None, **kwargs: Any) -> Any:
+    def op(self: Any, name: str, *args: Any, engine: Any = None, **kwargs: Any) -> Any:
         spec = lookup(name)
         if spec is None or getattr(spec, "args", None) is None:
             return super().op(name, *args, engine=engine, **kwargs)
@@ -105,7 +105,7 @@ class _MutantHarness(SCROHarness):
         finally:
             self._in_mutant = False
 
-    def _mutated_op(self, label: str, spec: Any, name: str, args: tuple,
+    def _mutated_op(self: Any, label: str, spec: Any, name: str, args: tuple[Any, ...],
                     engine: Any, kwargs: Dict[str, Any]) -> Any:
         """Re-issue ``op`` with the engine's operand names mutated in place."""
         bound = args[0] if (args and _looks_like_engine(args[0])) else None
@@ -130,7 +130,7 @@ class _MutantHarness(SCROHarness):
         inverse = {spec.harness_key(short): short for short in (spec.args or ())}
         return {inverse.get(k, k): v for k, v in kwargs.items()}
 
-    def _engine_call(self, name: str, engine: Any, field: np.ndarray,
+    def _engine_call(self: Any, name: str, engine: Any, field: np.ndarray,
                      axis: Any, dx: Any, **kwargs: Any) -> np.ndarray:
         if name == "compute_spatial_derivative" and not self._in_mutant:
             self._in_mutant = True
@@ -254,7 +254,7 @@ def test_op01_gate_rejects_a_dropped_constraint_term(kind: str) -> None:
 # 2. OP_02 -- the trace-reversal term must be live
 # ==============================================================================================
 
-def _zero_op02_trace(label: str, kwargs: dict) -> dict:
+def _zero_op02_trace(label: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
     """Replace the trace of ``T_ab`` with zero.
 
     ``G_ab - 8 pi (T_ab - 1/2 g_ab T)``: on a stiff fluid the trace term is a
@@ -281,7 +281,7 @@ def test_op02_trace_gate_rejects_a_zeroed_trace() -> None:
 # 3. OP_03 -- the metric trace, and a once-contracted K
 # ==============================================================================================
 
-def _coordinate_trace(label: str, kwargs: dict) -> dict:
+def _coordinate_trace(label: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
     """Feed the Hamiltonian the coordinate trace ``sum_i R_ii`` instead of ``gamma^ij R_ij``.
 
     The defect is installed on the ``R_3`` operand -- exactly what a harness that reached
@@ -319,7 +319,7 @@ def test_hamiltonian_gate_rejects_a_coordinate_trace() -> None:
 _CONTRACTION_SCALE = 1.3 ** 4
 
 
-def _one_inverse_metric(label: str, kwargs: dict) -> dict:
+def _one_inverse_metric(label: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
     """Let ``K_ij K^ij`` carry one inverse metric instead of two.
 
     ``op`` derives the contraction from ``K`` and ``gamma``, so the defect is installed
@@ -346,7 +346,7 @@ def test_hamiltonian_gate_rejects_a_once_contracted_K() -> None:
 # 4. OP_10 -- the sheath gate has to be multiply, not add
 # ==============================================================================================
 
-def _add_gate_op10(label: str, kwargs: dict) -> dict:
+def _add_gate_op10(label: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
     """Add the compactness gate to the inner residual instead of scaling by it.
 
     ``OP_10`` is a *product*: the sheath is isolated where the gate is zero.  Addition
@@ -375,7 +375,7 @@ def test_op10_gate_is_multiplicative() -> None:
 # 5. OP_14 -- the coupling has to be wired to the cycle, not to a shifting phase
 # ==============================================================================================
 
-def _drop_klein_gordon_coupling(label: str, kwargs: dict) -> dict:
+def _drop_klein_gordon_coupling(label: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
     """Decouple the latent state from the field: feed a constant zero source.
 
     ``dV_phi`` drives the field equation's source term, so a constant zero destroys the
@@ -404,7 +404,7 @@ def test_klein_gordon_coupling_gate() -> None:
 # 6. OP_11 -- the 4D Einstein operator must depend on the fields at all
 # ==============================================================================================
 
-def _offdiag_op11(label: str, kwargs: dict) -> dict:
+def _offdiag_op11(label: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
     """Scale every off-diagonal component of ``T_munu`` by ``1e-6``.
 
     A 3+1 code that assembles the 4D Einstein tensor from the ADM 3-metric alone silently
@@ -436,7 +436,7 @@ def test_op11_offdiagonal_gate() -> None:
     )
 
 
-def _constant_lapse_op11(label: str, kwargs: dict) -> dict:
+def _constant_lapse_op11(label: str, kwargs: Dict[str, Any]) -> Dict[str, Any]:
     """Freeze the evolution of the spatial metric: zero-out ``dt_g``.
 
     ``OP_11`` distinguishes a static from a dynamic spacetime only through ``dt_g`` and

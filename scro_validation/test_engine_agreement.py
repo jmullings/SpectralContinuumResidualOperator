@@ -56,10 +56,12 @@ non-zero, non-scalar K, where the two differ by a factor of ``1.3^4``.
 """
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 
-from server.scro_harness_core import (
+from scro_harness import (
     SCROHarness,
     inverse_metric,
 )
@@ -229,7 +231,9 @@ def test_fourier_spectral_ricci_converges_faster_than_any_stencil(harness: SCROH
     assert np.all(np.diff(errs) < 0.0), f"spectral error is not monotone: {errs}"
     ns = np.array([8.0, 12.0, 16.0, 24.0])
     rate = float(np.log(errs[1] / errs[2]) / np.log(ns[2] / ns[1]))
-    assert rate > DESIGN_ORDER["HighOrderFD6SCRO"], (
+    order = DESIGN_ORDER["HighOrderFD6SCRO"]
+    assert order is not None
+    assert rate > order, (
         f"spectral rate {rate:.2f} is not faster than an FD6 stencil"
     )
 

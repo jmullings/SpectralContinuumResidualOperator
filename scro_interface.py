@@ -3,7 +3,7 @@
 Single flat key/value external interface for ``scro_harness.py`` & ``scro_curvature_4d.py``.
 
 Usage:
-    from scro_flat_interface import FLAT_REQUEST_TEMPLATE, OPERATION_SPECS, scro_flat_call
+    from scro_interface import FLAT_REQUEST_TEMPLATE, OPERATION_SPECS, scro_flat_call
 
     req = dict(FLAT_REQUEST_TEMPLATE)
     req.update({
@@ -32,8 +32,8 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 #: The canonical slot is keyed by the *file*, not by whichever name imported it, so a
-#: plain ``import server.scro_flat_interface`` and a path-based load of the same file
-#: resolve to one module object -- and therefore one ``_ENGINE_POOL``.
+#: plain ``import scro_interface`` and a path-based load of the same file resolve to
+#: one module object -- and therefore one ``_ENGINE_POOL``.
 _CANONICAL_NAME = "_scro_file_" + re.sub(r"\W", "_", os.path.abspath(__file__))
 if __name__ != _CANONICAL_NAME:
     _canonical = sys.modules.get(_CANONICAL_NAME)
@@ -50,8 +50,8 @@ if __name__ != _CANONICAL_NAME:
 # 1. Harness & 4D Curvature Loaders
 # ==================================================================================================
 
-#: ``server/`` lives one level below the package root that holds ``scro_harness.py``.
-_DEFAULT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+#: ``scro_harness.py`` and ``scro_curvature_4d.py`` are siblings of this file.
+_DEFAULT_DIR = os.path.dirname(os.path.abspath(__file__))
 _HARNESS_CACHE: Dict[str, Any] = {}
 _CURV4D_CACHE: Dict[str, Any] = {}
 _ENGINE_POOL: Dict[str, Any] = {}
@@ -120,14 +120,15 @@ def _load_harness(harness_path: Optional[str] = None) -> Any:
         sys.path.insert(0, parent)
     # Prefer the plain package import so callers and the validation suites share one
     # ``scro_harness`` instance; fall back to a path load for relocated harnesses.
-    mod = None
+    mod: Any = None
     if path == os.path.abspath(os.path.join(_DEFAULT_DIR, "scro_harness.py")):
         try:
-            import scro_harness as mod  # noqa: PLC0415 - resolved after sys.path bootstrap
+            import scro_harness  # noqa: PLC0415 - resolved after sys.path bootstrap
         except ImportError:
             mod = None
         else:
-            if os.path.abspath(mod.__file__) != path:
+            mod = scro_harness
+            if os.path.abspath(scro_harness.__file__) != path:
                 mod = None
     if mod is None:
         mod = _load_module("_scro_harness_ext", path)
@@ -248,6 +249,18 @@ FLAT_REQUEST_TEMPLATE: Dict[str, Any] = {
     "B": None,                          # np.ndarray: (3,...) magnetic field
     "J": None,                          # np.ndarray: (3,...) current density
 
+    # --- OP_19: Unified multi-sector system (ADM_31, MAXWELL, SPIN2, Z4) --------------------------
+    # The OP_19 entry point is a module-level function on ``scro_harness``, not an engine method,
+    # so it needs its own template keys and an explicit dispatch branch (see ``_call_op19``).
+    "sector": None,                     # str: single sector short-code, e.g. "ADM_31"
+    "sectors": None,                    # Sequence[str]: several sectors; returns one record per sector
+    "coord_mode": "cylindrical_rz",     # "cylindrical_rz" | "cartesian"
+    "fields": None,                     # Optional[Mapping[str, Any]]: bundled gamma_ij/K_ij/rho/j_i
+    "sources": None,                    # Optional sync/matter sources, if the caller has them
+    "primary": None,                    # Optional[np.ndarray]: primary element of a sector pair
+    "secondary": None,                  # Optional[np.ndarray]: secondary element of a sector pair
+    "order": 2,                         # int: accuracy order hint for the unified system
+
     # --- External Solver / Run 43 Cross-Validation Snapshot ---------------------------------------
     "solver_max_residual": None,        # Optional[float]: solver-reported max residual for Section 8 audit
     "solver_id": "external_solver",     # str: identifier of external solver (e.g., "run_43_baseline")
@@ -267,33 +280,6 @@ FLAT_REQUEST_TEMPLATE: Dict[str, Any] = {
 }
 
 
-# Alternate parameter spellings -> canonical template keys
-KEY_ALIASES: Dict[str, Tuple[str, ...]] = {
-    "R_alphabeta": ("R_alphabeta", "R_ab"),
-    "T_alphabeta": ("T_alphabeta", "T_ab"),
-    "g_alphabeta": ("g_alphabeta", "g_ab"),
-    "g_munu": ("g_munu", "g"),
-    "R_3": ("R_3", "R_3_static"),
-    "div_K_i": ("div_K_i", "div_K"),
-    "grad_K_i": ("grad_K_i", "grad_K"),
-    "j_adm_i": ("j_adm_i", "j_adm"),
-    "dt_gamma_ij": ("dt_gamma_ij", "dt_gamma"),
-    "lie_beta_gamma_ij": ("lie_beta_gamma_ij", "lie_beta_gamma"),
-    "K_ij": ("K_ij", "K"),
-    "dt_K_ij": ("dt_K_ij", "dt_K"),
-    "lie_beta_K_ij": ("lie_beta_K_ij", "lie_beta_K"),
-    "D_cov_ij_alpha": ("D_cov_ij_alpha", "D_cov_alpha"),
-    "K_sq_ij": ("K_sq_ij", "K_sq"),
-    "gamma_ij": ("gamma_ij", "gamma"),
-    "cov_div_T_nu": ("cov_div_T_nu", "cov_div_T", "lorentz_force_div"),
-    "Z4_vector": ("Z4_vector", "Z4_vec"),
-    "box_phi": ("box_phi", "box_h_plus"),
-    "V_prime_phi": ("V_prime_phi", "T_wave_source"),
-    "compact_gate": ("compact_gate", "radial_gate"),
-    "inner_residual": ("inner_residual", "plasma_dispersion_residual"),
-    "res_kinematic_sym": ("res_kinematic_sym", "res_gamma_sym"),
-    "res_extrinsic_sym": ("res_extrinsic_sym", "res_K_sym"),
-}
 
 _SCHEME_ALIASES: Dict[str, str] = {
     "fd4": "StandardGridSCRO",
@@ -314,8 +300,16 @@ _SCHEME_ALIASES: Dict[str, str] = {
 # 3. Internal Helpers
 # ==================================================================================================
 
+def _accepted_names(canonical: str) -> Tuple[str, ...]:
+    """Every request spelling that satisfies ``canonical`` (registry first, then itself)."""
+    from scro_harness import KEY_ALIASES
+
+    names = tuple(KEY_ALIASES.get(canonical, ()))
+    return names if canonical in names else (canonical, *names)
+
+
 def _pick(req: Mapping[str, Any], canonical: str, *, required: bool = True, default: Any = None) -> Any:
-    names = KEY_ALIASES.get(canonical, (canonical,))
+    names = _accepted_names(canonical)
     for name in names:
         if name in req and req[name] is not None:
             return req[name]
@@ -340,7 +334,7 @@ def _resolve_engine_dx(req: Mapping[str, Any]) -> float:
         return float(req["engine_dx"])
     dx = req.get("dx")
     if dx is not None and np.isscalar(dx) and not isinstance(dx, (bool, str, bytes)):
-        return float(dx)
+        return float(np.asarray(dx, dtype=float))
     sp = req.get("spacings")
     if sp is not None and len(sp) > 0:
         return float(sp[0])
@@ -354,7 +348,8 @@ def _resolve_scheme_cls(H: Any, scheme: Any) -> type:
         raise ValueError(
             f"Unknown scheme {scheme!r}; expected one of {sorted(set(_SCHEME_ALIASES.values()))}"
         )
-    return getattr(H, cls_name)
+    cls: type = getattr(H, cls_name)
+    return cls
 
 
 def _acquire_engine(H: Any, req: Mapping[str, Any]) -> Tuple[Any, bool, Optional[str]]:
@@ -464,6 +459,37 @@ def _flatten_array(arr: np.ndarray) -> Dict[str, Any]:
     return {"array": arr, "shape": tuple(arr.shape), "dtype": str(arr.dtype)}
 
 
+def _call_op19(H: Any, eng: Any, req: Mapping[str, Any], op_dx: Any) -> Dict[str, Any]:
+    """Dispatch the module-level OP_19 entry point from a flat request.
+
+    ``swi_op_19_unified_system`` lives on ``scro_harness`` rather than on the engine, and it is
+    keyword-only after the engine argument, so it cannot go through the generic
+    ``engine.<method>(*positional)`` path.  ``sectors`` is a sequence, which the positional
+    generic path would also mishandle.
+    """
+    sectors = _pick(req, "sectors", required=False)
+    if sectors is None:
+        sector = _pick(req, "sector", required=False)
+        sectors = ("ADM_31",) if sector is None else sector
+    kwargs: Dict[str, Any] = {
+        "gamma_ij": _pick(req, "gamma_ij"),
+        "dx": op_dx,
+        "scheme": str(req.get("scheme") or "StandardGridSCRO"),
+        "coord_mode": str(req.get("coord_mode") or "cylindrical_rz"),
+        "boundary": str(req.get("boundary") or "one_sided"),
+    }
+    for name in ("K_ij", "rho", "j_i", "fields"):
+        value = _pick(req, name, required=False)
+        if value is not None:
+            kwargs[name] = value
+    from scro_harness import swi_op_19_unified_system
+
+    res = swi_op_19_unified_system(eng, sectors=sectors, **kwargs)
+    if isinstance(res, list):
+        return {"sectors": [r.as_dict() for r in res]}
+    return res.as_dict()
+
+
 def _parse_today(val: Any) -> Optional[_dt.date]:
     if val is None or isinstance(val, _dt.date):
         return val
@@ -476,10 +502,9 @@ def _parse_today(val: Any) -> Optional[_dt.date]:
 # 4. Operation Specs & Dispatch Table
 # ==================================================================================================
 
-from server.scro_harness_core import (
+from scro_harness import (
     CLASSICAL_WRAPPERS,
     FIELD_ENTRYPOINTS,
-    KEY_ALIASES,
     OPERATION_SPECS,
     OPERATOR_REGISTRY,
 )
@@ -504,7 +529,7 @@ def validate_flat_request(payload: Mapping[str, Any]) -> List[str]:
     if op not in OPERATION_SPECS:
         return [f"Unknown op {op!r}."]
     for req_key in OPERATION_SPECS[op]["required"]:
-        names = KEY_ALIASES.get(req_key, (req_key,))
+        names = _accepted_names(req_key)
         if not any(payload.get(n) is not None for n in names):
             errors.append(f"Missing required argument {req_key!r} (accepted: {names}).")
     return errors
@@ -672,6 +697,8 @@ def scro_flat_call(payload: Optional[Mapping[str, Any]] = None, **kwargs: Any) -
                     T_munu=req.get("T_munu"), dx=op_dx, spacings=spacings,
                     dt_g=req.get("dt_g"), dtt_g=req.get("dtt_g"), boundary=boundary,
                 )
+            elif op == "swi_op_19_unified_system":
+                return _call_op19(H, eng, req, op_dx)
             else:
                 rec = getattr(eng, spec.method)(*[_pick(req, key) for key in spec.harness_keys])
         elif op in _FIELD_SPECS:

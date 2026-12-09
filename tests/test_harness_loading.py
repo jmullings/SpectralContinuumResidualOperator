@@ -80,6 +80,56 @@ def test_find_library_raises_with_build_hint_when_absent(monkeypatch, tmp_path):
     assert "scro" in str(excinfo.value).lower()
 
 
+@pytest.mark.parametrize(
+    "platform,preferred,fallback",
+    [
+        ("darwin", "libscro.dylib", "libscro.so"),
+        ("linux", "libscro.so", "libscro.dylib"),
+        ("linux2", "libscro.so", "libscro.dylib"),
+        ("win32", "scro.dll", "libscro.so"),
+        ("freebsd14", "libscro.so", "libscro.dylib"),
+    ],
+)
+def test_platform_sniffing_picks_the_right_artefact(monkeypatch, platform, preferred, fallback):
+    monkeypatch.setattr(SCRO.sys, "platform", platform)
+    assert SCRO._platform_library_names() == (preferred, fallback)
+
+
+def test_linux_is_detected_by_anything_but_darwin_and_windows(monkeypatch):
+    # Python has reported "linux", "linux2" and "linux3" over its history; a ``.so``
+    # host must never be asked for a Mach-O ``.dylib`` as its primary artefact.
+    for platform in ("linux", "linux2", "linux3", "freebsd14", "sunos5"):
+        monkeypatch.setattr(SCRO.sys, "platform", platform)
+        assert SCRO._platform_library_names()[0] == "libscro.so", platform
+
+
+def test_the_host_prefers_its_own_artefact_and_still_finds_the_other(monkeypatch, tmp_path):
+    # Only the *other* platform's binary exists here; the fallback must still resolve it
+    # rather than refusing to load a relocated or cross-compiled checkout.
+    other = SCRO._LIB_FALLBACK
+    (tmp_path / other).write_bytes(b"placeholder")
+    monkeypatch.delenv("SCRO_LIB", raising=False)
+    monkeypatch.setattr(SCRO, "_HERE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    assert SCRO._find_library() == str(tmp_path / other)
+
+
+def test_the_host_artefact_wins_over_the_fallback(monkeypatch, tmp_path):
+    for name in (SCRO._LIB_NAMES, SCRO._LIB_FALLBACK):
+        (tmp_path / name).write_bytes(b"placeholder")
+    monkeypatch.delenv("SCRO_LIB", raising=False)
+    monkeypatch.setattr(SCRO, "_HERE", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    assert SCRO._find_library() == str(tmp_path / SCRO._LIB_NAMES)
+
+
+def test_the_shipped_binary_is_the_host_artefact_name(harness):
+    # Guard against the certificate naming a platform the harness cannot load.
+    assert os.path.basename(harness._find_library()) == harness._LIB_NAMES, (
+        f"host {SCRO.sys.platform!r} should load {harness._LIB_NAMES!r}"
+    )
+
+
 def test_build_helper_reports_the_withheld_source(monkeypatch, tmp_path):
     monkeypatch.setattr(SCRO, "_HERE", str(tmp_path))
     with pytest.raises(OSError):

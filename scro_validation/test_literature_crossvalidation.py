@@ -23,11 +23,12 @@ Benchmarks
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pytest
 
-from server.scro_harness_core import (
+from scro_harness import (
     SCROHarness,
 )
 
@@ -36,7 +37,7 @@ K_Z = 2.0 * math.pi
 # Trim the four-point FD halo from every spatial axis; tensor axes are untouched.
 interior = (Ellipsis, slice(4, -4), slice(4, -4), slice(4, -4))
 
-def _use(harness: SCROHarness, n: int, length: float = 1.0):
+def _use(harness: SCROHarness, n: int, length: float = 1.0) -> Any:
     """Select the FD4 engine on an ``n^3`` lattice of extent ``length``."""
     return harness.use("StandardGridSCRO", dx=length / n)
 
@@ -195,7 +196,7 @@ def test_bona_z4_kappa_channels_are_orthogonal_and_linear(harness: SCROHarness) 
 # TOV -- Oppenheimer-Volkoff integration and the c_s^2 relation
 # =====================================================================================
 
-def _rk4_tov(rhs, r: float, m: float, p: float, dr: float) -> tuple[float, float, float]:
+def _rk4_tov(rhs: Any, r: float, m: float, p: float, dr: float) -> tuple[float, float, float]:
     a = rhs(r, m, p)
     b = rhs(r + dr / 2, m + dr / 2 * a[0], p + dr / 2 * a[1])
     c = rhs(r + dr / 2, m + dr / 2 * b[0], p + dr / 2 * b[1])

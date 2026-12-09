@@ -39,9 +39,9 @@ def test_each_validation_module_imports(module_name):
     assert importlib.import_module(f"scro_validation.{module_name}") is not None
 
 
-def test_the_validation_package_lives_beside_the_frozen_binary(validation):
+def test_the_validation_package_lives_beside_the_frozen_binary(validation, harness):
     assert os.path.dirname(os.path.abspath(validation.__file__)) == VALIDATION_DIR
-    assert os.path.isfile(os.path.join(str(SCRO_DIR), "libscro.dylib"))
+    assert os.path.isfile(os.path.join(str(SCRO_DIR), os.path.basename(harness._find_library())))
 
 
 def test_the_validation_package_transports_through_the_same_harness(validation, harness):
