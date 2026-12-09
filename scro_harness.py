@@ -2437,7 +2437,7 @@ def swi_op_19_unified_system(
     coord_mode: str = "cylindrical_rz",
     boundary: str = "one_sided",
     dx: Any = 0.1,
-) -> Any:
+) -> "Op19Result | list[Op19Result]":
     """Module-level OP_19 entry point: one sector returns a record, several return a list.
 
     Called through ``harness.op("swi_op_19_unified_system", ...)`` the engine arrives as the
