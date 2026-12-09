@@ -27,8 +27,8 @@
     "libscro.dylib": "ab3b4e9deaf96e79b3dcf0992d20ce863d7dceacdb0f1a3ce5e1d6a9f44a548f",
     "scro_harness.py": "833ddcd11149bca18e2ba5012ea327503acba854ac33252b6d37b51ec9e5fdbc"
   },
-  "certificate_sha256": "2af88703247ccc361680902b595ae65e569d6efb8926ccfd8c24bf613566f8b4",
-  "generated_utc": "2026-12-09T04:11:23Z",
+  "certificate_sha256": "e8f01c71cd09bf0b2e09a5b276504788d67b8130993cde71be163d93f3b9f5f5",
+  "generated_utc": "2026-12-09T04:28:43Z",
   "library_self_check": {
     "fd4_max_error": 3.0930005782137115e-06,
     "max_self_bures_distance": 0.0,
@@ -6364,7 +6364,7 @@
       "counts": {
         "passed": 66
       },
-      "duration_s": 0.347,
+      "duration_s": 0.331,
       "failed": false,
       "modules": [
         "scro_validation.test_historical_validation"
@@ -6379,7 +6379,7 @@
         "passed": 40,
         "xfailed": 2
       },
-      "duration_s": 0.372,
+      "duration_s": 0.347,
       "failed": false,
       "modules": [
         "scro_validation.test_present_validation"
@@ -6387,13 +6387,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "present_validation",
-      "summary": "======================== 40 passed, 2 xfailed in 0.15s ========================="
+      "summary": "======================== 40 passed, 2 xfailed in 0.13s ========================="
     },
     {
       "counts": {
         "passed": 92
       },
-      "duration_s": 0.919,
+      "duration_s": 0.964,
       "failed": false,
       "modules": [
         "scro_validation.test_independent_validation"
@@ -6401,14 +6401,14 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "independent_validation",
-      "summary": "============================== 92 passed in 0.70s =============================="
+      "summary": "============================== 92 passed in 0.74s =============================="
     },
     {
       "counts": {
         "passed": 5,
         "xfailed": 1
       },
-      "duration_s": 0.433,
+      "duration_s": 0.448,
       "failed": false,
       "modules": [
         "scro_validation.test_dahlberg_plasma_validation"
@@ -6416,13 +6416,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "dahlberg_plasma_validation",
-      "summary": "========================= 5 passed, 1 xfailed in 0.21s ========================="
+      "summary": "========================= 5 passed, 1 xfailed in 0.22s ========================="
     },
     {
       "counts": {
         "passed": 16
       },
-      "duration_s": 4.804,
+      "duration_s": 4.747,
       "failed": false,
       "modules": [
         "scro_validation.test_literature_crossvalidation"
@@ -6430,13 +6430,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "literature_crossvalidation",
-      "summary": "============================== 16 passed in 4.57s =============================="
+      "summary": "============================== 16 passed in 4.53s =============================="
     },
     {
       "counts": {
         "passed": 7
       },
-      "duration_s": 1.157,
+      "duration_s": 1.079,
       "failed": false,
       "modules": [
         "scro_validation.test_symbolic_equations"
@@ -6444,13 +6444,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "symbolic_equations",
-      "summary": "============================== 7 passed in 0.85s ==============================="
+      "summary": "============================== 7 passed in 0.77s ==============================="
     },
     {
       "counts": {
         "passed": 133
       },
-      "duration_s": 9.859,
+      "duration_s": 9.914,
       "failed": false,
       "modules": [
         "scro_validation.test_einstein_validation"
@@ -6458,13 +6458,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "einstein_validation",
-      "summary": "============================= 133 passed in 9.54s =============================="
+      "summary": "============================= 133 passed in 9.59s =============================="
     },
     {
       "counts": {
         "passed": 47
       },
-      "duration_s": 4.851,
+      "duration_s": 4.975,
       "failed": false,
       "modules": [
         "scro_validation.test_harness_discriminating"
@@ -6472,13 +6472,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "harness_discriminating",
-      "summary": "============================== 47 passed in 4.53s =============================="
+      "summary": "============================== 47 passed in 4.64s =============================="
     },
     {
       "counts": {
         "passed": 62
       },
-      "duration_s": 1.496,
+      "duration_s": 1.434,
       "failed": false,
       "modules": [
         "scro_validation.test_ADM_validation"
@@ -6486,13 +6486,13 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "ADM_validation",
-      "summary": "============================== 62 passed in 1.27s =============================="
+      "summary": "============================== 62 passed in 1.21s =============================="
     },
     {
       "counts": {
         "passed": 31
       },
-      "duration_s": 4.686,
+      "duration_s": 4.727,
       "failed": false,
       "modules": [
         "scro_validation.test_engine_agreement"
@@ -6500,14 +6500,14 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "engine_agreement",
-      "summary": "============================== 31 passed in 4.47s =============================="
+      "summary": "============================== 31 passed in 4.49s =============================="
     },
     {
       "counts": {
         "passed": 319,
         "skipped": 31
       },
-      "duration_s": 27.709,
+      "duration_s": 26.7,
       "failed": false,
       "modules": [
         "tests.test_diffgeo_ndim",
@@ -6527,7 +6527,7 @@
       "returncode": 0,
       "stderr_tail": [],
       "suite": "harness_unit_tests",
-      "summary": "================ 319 passed, 31 skipped, 1 deselected in 27.46s ================"
+      "summary": "================ 319 passed, 31 skipped, 1 deselected in 26.47s ================"
     }
   ],
   "totals": {
