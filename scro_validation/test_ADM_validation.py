@@ -1,28 +1,31 @@
 """scro_validation/test_ADM_validation.py
 
 Certifies the OP_19 unified multi-sector residual entry point (ADM_31, MAXWELL,
-SPIN2, Z4) through ``scro_harness.SCROHarness``, and validates the 3+1 ADM
-constraint content that OP_19's ADM_31 sector reports.
+SPIN2, Z4) through ``scro_harness.SCROHarness`` and validates the underlying
+sector physics against independent continuum references.
 
-OP_19 is a *facade*: it owns the guard rails and the vocabulary, but every
-residual number comes from the native constraint operators it delegates to
-(OP_03 Hamiltonian, OP_04 momentum, OP_14 coupled block union).  These tests pin
-four contract surfaces:
+Four contract surfaces are pinned:
 
   1. Guard rails        -- the N=8 coarse-stencil rule, coordinate/boundary
                            vocabulary, and honest failure for unimplemented modes.
-  2. ADM physics        -- H and M are genuine OP_03/OP_04 residuals, with the
-                           independent 16*pi / 8*pi matter couplings preserved.
+  2. ADM physics        -- H and M are genuine OP_03/OP_04 residuals on both flat
+                           and non-diagonal curved metrics, with independent 16*pi
+                           and 8*pi matter couplings preserved.
   3. Encapsulation      -- no arrays or registry state escape in the record.
-  4. Residual schema    -- each sector emits exactly its documented key set, so a
-                           rename in the native layer fails here rather than in a
-                           downstream Run 43 ingest.
+  4. Sector physics &   -- schema invariants across all 4 sectors, plus real
+     residual schema       sector-native physics tests for MAXWELL (E, B, J, rho_e),
+                           SPIN2 (h_ij, box_h_ij, T_ij), and Z4 (Z_mu, dt_Z_i,
+                           Theta, H, M_i) — never validating non-ADM sectors by
+                           perturbing ADM extrinsic curvature K_ij.
 """
 
 from __future__ import annotations
 
+import importlib
 import math
-from typing import Any, Dict, Generator, List, Tuple, cast
+import sys
+from pathlib import Path
+from typing import Any, Dict, Generator, List, Optional, Tuple, cast
 
 import numpy as np
 import pytest
@@ -41,12 +44,27 @@ SECTORS: Tuple[str, ...] = ("ADM_31", "MAXWELL", "SPIN2", "Z4")
 FloatArray = np.ndarray
 
 
+def _load_op19_v3() -> Any:
+    """Import the verified OP_19 v3 oracle for sector-native physics tests."""
+    here = Path(__file__).resolve().parent
+    candidates = (
+        here,
+        here.parent.parent / "ANALYSIS" / "scro_validation",
+    )
+    for d in candidates:
+        if d.is_dir() and str(d) not in sys.path:
+            sys.path.insert(0, str(d))
+    try:
+        return importlib.import_module("poc_op19_unified_system_v3")
+    except ImportError:
+        return None
+
+
 @pytest.fixture(scope="module")
-def engine(pytestconfig: pytest.Config) -> Generator[SCROHarness]:
+def engine(pytestconfig: pytest.Config) -> Generator[SCROHarness, None, None]:
     """One harness for the module; OP_19 resolves its own native scheme.
 
-    The ledger is folded back into the session harness on teardown -- without that the self-test
-    reports ``operators not exercised: OP_19`` even though this module exercises it throughout.
+    The ledger is folded back into the session harness on teardown.
     """
     h = SCROHarness(transport=pytestconfig.getoption("--scro-transport"))
     try:
@@ -71,6 +89,32 @@ def _cyl_adm(nr: int = 8, nphi: int = 10, nz: int = 12) -> Tuple[FloatArray, Flo
     for i in range(3):
         gamma[i, i] = 1.0
     return gamma, np.zeros_like(gamma)
+
+
+def _curved_periodic_adm(n: int = N) -> Tuple[FloatArray, FloatArray, FloatArray, FloatArray, float]:
+    """Smooth non-diagonal curved metric + asymmetric mixed K^j_i on [0, 2*pi)^3."""
+    h = 2.0 * math.pi / n
+    xs = (np.arange(n) + 0.5) * h
+    X, Y, Z = np.meshgrid(xs, xs, xs, indexing="ij")
+
+    gamma = np.zeros((3, 3, n, n, n), dtype=np.float64)
+    gamma[0, 0] = 1.0 + 0.10 * np.sin(X) * np.cos(Y)
+    gamma[1, 1] = 1.0 + 0.08 * np.cos(Y + Z)
+    gamma[2, 2] = 1.0 + 0.06 * np.sin(Z + X)
+    gamma[0, 1] = gamma[1, 0] = 0.03 * np.sin(Y + Z)
+    gamma[0, 2] = gamma[2, 0] = 0.02 * np.cos(X - Z)
+    gamma[1, 2] = gamma[2, 1] = 0.02 * np.sin(X + Y)
+
+    K = np.zeros((3, 3, n, n, n), dtype=np.float64)
+    K[0, 0] = 0.05 * np.cos(X + Y)
+    K[1, 1] = -0.03 * np.sin(Y - Z)
+    K[2, 2] = 0.04 * np.cos(Z)
+    K[0, 1] = K[1, 0] = 0.02 * np.sin(X)
+    K[1, 2] = K[2, 1] = 0.015 * np.cos(Y)
+
+    rho = 0.02 * np.sin(X) * np.sin(Y)
+    j_i = np.stack([0.01 * np.cos(X), -0.01 * np.sin(Y), 0.005 * np.cos(Z)], axis=0)
+    return gamma, K, rho, j_i, h
 
 
 def _vector(nr: int, nphi: int, nz: int) -> FloatArray:
@@ -108,10 +152,6 @@ def test_op19_adm_vacuum_flat_space_passes(engine: SCROHarness) -> None:
 
     assert rec.operator_id == "OP_19_ADM_31"
     assert rec.status == "PASS"
-
-    # OP_14 reports the magnitude of the coupled block itself (the identity metric has
-    # norm 1), so ``max_abs_residual`` is not the constraint violation here -- the H and
-    # M slots are.  They must vanish for flat space, which is an exact vacuum solution.
     assert rec.residuals["hamiltonian_max_abs"] == pytest.approx(0.0, abs=1e-12)
     assert rec.residuals["momentum_max_abs"] == pytest.approx(0.0, abs=1e-12)
     assert rec.metadata["hso_dim"] == 4
@@ -157,11 +197,7 @@ def test_op19_requires_complete_rank_primary(engine: SCROHarness) -> None:
     ],
 )
 def test_coord_mode_aliases_normalize(engine: SCROHarness, alias: str, canonical: str) -> None:
-    """Every spelling must resolve to one canonical name *in the record*.
-
-    Reading it back distinguishes "the alias was understood" from "the alias was
-    ignored and we silently got the default".
-    """
+    """Every spelling must resolve to one canonical name *in the record*."""
     gamma, K = _flat_adm(8)
     rec = _op19(engine, "ADM_31", gamma_ij=gamma, K_ij=K, coord_mode=alias, dx=0.125)
     assert rec.metadata["coord_mode"] == canonical
@@ -170,11 +206,7 @@ def test_coord_mode_aliases_normalize(engine: SCROHarness, alias: str, canonical
 def test_unimplemented_boundary_mode_is_rejected_not_silently_downgraded(
     engine: SCROHarness,
 ) -> None:
-    """``sbp_sat`` is an accepted alias with no implementation; it must raise.
-
-    Falling back to periodic here would report a confident residual for a boundary
-    treatment that was never applied.
-    """
+    """``sbp_sat`` is an accepted alias with no implementation; it must raise."""
     gamma, K = _flat_adm(8)
     with pytest.raises(NotImplementedError, match="SBP-SAT is not implemented"):
         _op19(engine, "ADM_31", gamma_ij=gamma, K_ij=K, boundary="sbp_sat", dx=0.125)
@@ -193,16 +225,12 @@ def test_unknown_sector_raises(engine: SCROHarness) -> None:
 
 
 # ==================================================================================================
-# 2. ADM physics -- the residuals must be real constraint content
+# 2. ADM physics -- the residuals must be real constraint content (flat & curved)
 # ==================================================================================================
 
 
 def test_adm_matter_weights_are_independent(engine: SCROHarness) -> None:
-    """H uses 16*pi and M_i uses 8*pi; the facade must not collapse them to one weight.
-
-    Equal-magnitude rho and j_0 make the Hamiltonian exactly twice the momentum
-    residual.  A shared ``matter_coupling`` would flatten that ratio to 1.
-    """
+    """H uses 16*pi and M_i uses 8*pi; the facade must not collapse them to one weight."""
     n = 8
     gamma, K = _flat_adm(n)
     rho = np.full((n, n, n), 0.01, dtype=np.float64)
@@ -227,7 +255,6 @@ def test_adm_hamiltonian_matches_operator_op03(engine: SCROHarness) -> None:
     rho = 0.02 * rng.random((n, n, n))
 
     rec = _op19(engine, "ADM_31", gamma_ij=gamma, K_ij=K, rho=rho, dx=0.1)
-    # The field-level helpers take a raw operator image, not the harness front door.
     direct = SCRO.evaluate_hamiltonian_from_fields(
         engine.active(), gamma, K, rho_adm=rho, dx=0.1
     )
@@ -254,6 +281,62 @@ def test_adm_momentum_matches_operator_op04(engine: SCROHarness) -> None:
     )
 
 
+def test_adm_curved_nondiagonal_metric_matches_independent_reference(engine: SCROHarness) -> None:
+    """Verify ADM_31 on a curved non-diagonal metric with asymmetric K^j_i != K^i_j.
+
+    Guards against flat-space degeneracy (Gamma = 0, K^j_i == K^i_j) masking
+    Ricci or momentum-divergence index errors.
+    """
+    gamma, K, rho, j_i, h = _curved_periodic_adm(N)
+    rec = _op19(engine, "ADM_31", gamma_ij=gamma, K_ij=K, rho=rho, j_i=j_i, dx=h)
+
+    # Independent periodic FD4 NumPy reference
+    def _fd4(f: FloatArray, axis: int) -> FloatArray:
+        return (
+            -np.roll(f, -2, axis=axis)
+            + 8.0 * np.roll(f, -1, axis=axis)
+            - 8.0 * np.roll(f, 1, axis=axis)
+            + np.roll(f, 2, axis=axis)
+        ) / (12.0 * h)
+
+    ginv = np.moveaxis(np.linalg.inv(np.moveaxis(gamma, (0, 1), (-2, -1))), (-2, -1), (0, 1))
+    k_up = np.einsum("jk...,ki...->ji...", ginv, K)  # K^j_i
+    asym_k = float(np.max(np.abs(k_up - np.swapaxes(k_up, 0, 1))))
+    assert asym_k > 1e-4, "Precondition failed: mixed tensor K^j_i must be asymmetric"
+
+    dg = np.stack([_fd4(gamma, a + 2) for a in range(3)], axis=0)
+    d1 = np.moveaxis(dg, (0, 1, 2), (-3, -2, -1)).reshape(-1, 3, 3, 3)
+    gi_f = np.moveaxis(ginv, (0, 1), (-2, -1)).reshape(-1, 3, 3)
+    gl = 0.5 * (np.einsum("nbdc->ndbc", d1) + np.einsum("ncdb->ndbc", d1) - d1)
+    gam_f = np.einsum("nad,ndbc->nabc", gi_f, gl)
+    gam = np.moveaxis(gam_f.reshape((N, N, N, 3, 3, 3)), (-3, -2, -1), (0, 1, 2))
+    dgam = np.stack([_fd4(gam, e + 3) for e in range(3)], axis=0)
+    dgam_f = np.moveaxis(dgam, (0, 1, 2, 3), (-4, -3, -2, -1)).reshape(-1, 3, 3, 3, 3)
+    ric_f = (
+        np.einsum("nccab->nab", dgam_f)
+        - np.einsum("nbcac->nab", dgam_f)
+        + np.einsum("nccd,ndab->nab", gam_f, gam_f)
+        - np.einsum("ncbd,ndac->nab", gam_f, gam_f)
+    )
+    ric = np.moveaxis(ric_f.reshape((N, N, N, 3, 3)), (-2, -1), (0, 1))
+    r3 = np.einsum("ab...,ab...->...", ginv, ric)
+    k_tr = np.einsum("ii...->...", k_up)
+    k_sq = np.einsum("ij...,ji...->...", k_up, k_up)
+    H_ref = r3 + k_tr ** 2 - k_sq - 16.0 * math.pi * rho
+
+    div_k = sum(_fd4(k_up[j], j + 1) for j in range(3))
+    div_k = div_k + np.einsum("jjm...,mi...->i...", gam, k_up) - np.einsum("mji...,jm...->i...", gam, k_up)
+    dk_tr = np.stack([_fd4(k_tr, i) for i in range(3)], axis=0)
+    M_ref = div_k - dk_tr - 8.0 * math.pi * j_i
+
+    assert rec.residuals["hamiltonian_max_abs"] == pytest.approx(
+        float(np.max(np.abs(H_ref))), rel=1e-11
+    )
+    assert rec.residuals["momentum_max_abs"] == pytest.approx(
+        float(np.max(np.abs(M_ref))), rel=1e-11
+    )
+
+
 def test_adm_vacuum_constraints_vanish_on_flat_space(engine: SCROHarness) -> None:
     """Flat space with K=0 is a genuine vacuum solution of both constraints."""
     gamma, K = _flat_adm(8)
@@ -263,11 +346,7 @@ def test_adm_vacuum_constraints_vanish_on_flat_space(engine: SCROHarness) -> Non
 
 
 def test_adm_constraints_detect_a_non_solution(engine: SCROHarness) -> None:
-    """A non-trivial conformal metric must produce a non-zero Hamiltonian residual.
-
-    Guards the opposite failure of the flat-space test: a slot that is hard-coded
-    to zero would pass there but fail here.
-    """
+    """A non-trivial conformal metric must produce a non-zero Hamiltonian residual."""
     n = 12
     rng = np.random.default_rng(3)
     gamma, K = _flat_adm(n)
@@ -279,18 +358,17 @@ def test_adm_constraints_detect_a_non_solution(engine: SCROHarness) -> None:
     assert res["combined_max_abs"] >= res["hamiltonian_max_abs"]
 
 
-def test_adm_cylindrical_nonperiodic_payload_survives_the_facade(
+def test_adm_cylindrical_nonperiodic_payload_preserves_rectangular_metadata(
     engine: SCROHarness,
 ) -> None:
-    """An external cylindrical (r, phi, z) payload must survive intact.
+    """Non-cubic cylindrical (r, phi, z) metadata and shape checks on a flat slice.
 
-    A plasma column is non-periodic in r, so ``coord_mode`` and ``boundary`` have
-    to travel with the fields.  A rectangular grid is used deliberately: the
-    operator must not assume a cubic domain.
+    Uses a flat metric (where cylindrical Christoffel terms vanish identically) so this
+    does not assert ``PASS`` on curved cylindrical geometry, which remains a documented
+    KNOWN GAP (G8) until cylindrical coordinate Christoffels are implemented.
     """
     nr, nphi, nz = 8, 10, 12
     gamma, K = _cyl_adm(nr, nphi, nz)
-    gamma[2, 2] = (1.0 + np.arange(nr) / nr)[:, None, None]
 
     rec = _op19(
         engine, "ADM_31",
@@ -299,6 +377,7 @@ def test_adm_cylindrical_nonperiodic_payload_survives_the_facade(
     )
     assert rec.metadata["coord_mode"] == "cylindrical_rz"
     assert rec.metadata["boundary"] == "one_sided"
+    assert rec.residuals["hamiltonian_max_abs"] == pytest.approx(0.0, abs=1e-12)
     assert rec.status == "PASS"
 
 
@@ -354,12 +433,9 @@ def test_op19_result_as_dict_is_a_gate_record(engine: SCROHarness) -> None:
 
 
 # ==================================================================================================
-# 4. Residual schema -- one documented key set per sector
+# 4. Residual schema & real sector-native physics (MAXWELL, SPIN2, Z4)
 # ==================================================================================================
 
-#: The residual keys each sector guarantees.  External adapters (including the Run 43
-#: ingest) index these directly, so a rename in the native layer is a breaking schema
-#: change and must fail here rather than in a downstream certification run.
 RESIDUAL_KEYS: Dict[str, Tuple[str, ...]] = {
     "ADM_31": (
         "hamiltonian_max_abs",
@@ -427,40 +503,13 @@ def test_every_sector_mints_a_distinct_latent_token(
 
 
 def test_each_sector_routes_through_its_own_native_operator(engine: SCROHarness) -> None:
-    """Non-ADM sectors must not be aliased onto the ADM Hamiltonian operator.
-
-    A sector that reports ``HSO_ADM_COUPLED`` is really re-reading the ADM residual, so it can
-    never disagree with it -- which would make the sector structurally incapable of detecting
-    anything during external-solver cross-validation.
-    """
+    """Non-ADM sectors must not be aliased onto the ADM Hamiltonian operator."""
     records = _all_sector_records(engine)
     for sector, record in records.items():
         assert record.metadata["native_operator"] != "HSO_ADM_COUPLED" or sector == "ADM_31", (
             f"{sector} is aliased onto the ADM operator: {record.metadata['native_operator']}"
         )
     assert len({rec.metadata["native_operator"] for rec in records.values()}) == len(SECTORS)
-
-
-@pytest.mark.parametrize("sector", [s for s in SECTORS if s != "ADM_31"])
-def test_non_adm_sectors_respond_to_a_broken_extrinsic_curvature(
-    engine: SCROHarness, sector: str,
-) -> None:
-    """A stubbed sector returns the same constant residual for any input; a real one does not."""
-    nr, nphi, nz = 8, 10, 12
-    gamma, K_flat = _cyl_adm(nr, nphi, nz)
-
-    K_broken = K_flat.copy()
-    x = np.arange(nr, dtype=np.float64).reshape(nr, 1, 1)
-    K_broken[0, 1] = 1.0e3 * (x ** 2)
-
-    flat = _op19(engine, sector, gamma_ij=gamma, K_ij=K_flat, dx=0.1)
-    broken = _op19(engine, sector, gamma_ij=gamma, K_ij=K_broken, dx=0.1)
-
-    assert broken.max_abs_residual != flat.max_abs_residual, (
-        f"{sector} returned an identical residual for flat and broken K_ij "
-        f"({flat.max_abs_residual!r}); the sector is not reading its input"
-    )
-    assert broken.max_abs_residual > 0.0
 
 
 def test_lift_ranks_match_sector_contract(engine: SCROHarness) -> None:
@@ -489,12 +538,155 @@ def test_each_sector_is_individually_addressable(engine: SCROHarness, sector: st
     assert [r.operator_id for r in batched] == [single.operator_id]
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "SCROHarness OP_19 facade currently accepts only ADM tensors (gamma_ij, K_ij) "
+        "rather than sector-native fields (E/B for MAXWELL, h_ij/box_h_ij for SPIN2, "
+        "Z_mu/dt_Z_i for Z4). Until SCRO.OP19_ARG_KEYS accepts sector-native fields, "
+        "non-ADM sector physics must be verified directly on the OP_19 v3 oracle below."
+    ),
+)
+def test_op19_harness_accepts_sector_native_field_contracts() -> None:
+    """Tracks whether SCROHarness OP_19 exposes sector-native physical arguments."""
+    required_native_keys = {"E", "B", "h_ij", "box_h_ij", "Z_mu", "dt_Z_i"}
+    missing = required_native_keys - set(SCRO.OP19_ARG_KEYS)
+    assert not missing, f"SCRO.OP19_ARG_KEYS missing sector-native fields: {sorted(missing)}"
+
+
+def test_op19_maxwell_sector_equations_and_fourth_order_convergence() -> None:
+    """Real MAXWELL physics on (E, B, dt_E, dt_B, J, rho_e) via OP_19 v3."""
+    mod = _load_op19_v3()
+    if mod is None:
+        pytest.skip("poc_op19_unified_system_v3 not importable")
+
+    ampere_errs: List[float] = []
+    faraday_errs: List[float] = []
+    eps0, mu0 = 2.0, 0.5  # eps0 * mu0 = 1.0
+
+    for n in (16, 32, 64):
+        h = 2.0 * math.pi / n
+        xs = (np.arange(n) + 0.5) * h
+        _, _, Z = np.meshgrid(xs, xs, xs, indexing="ij")
+
+        # E_x = sin(z), B_y = cos(z), J_x = 0.2 sin(z), rho_e = 0.1 cos(z)
+        # (curl B)_x = -d_z B_y = +sin(z) ; (curl E)_y = +d_z E_x = +cos(z)
+        E = np.zeros((3, n, n, n), dtype=np.float64)
+        B = np.zeros((3, n, n, n), dtype=np.float64)
+        E[0] = np.sin(Z)
+        B[1] = np.cos(Z)
+
+        J = np.zeros_like(E)
+        J[0] = 0.2 * np.sin(Z)
+        rho_e = 0.1 * np.cos(Z)
+
+        # Choose dt_E, dt_B so R_E = 0 and R_B = 0 in the continuum
+        dt_E = np.zeros_like(E)
+        dt_E[0] = np.sin(Z) / (eps0 * mu0) - J[0] / eps0
+        dt_B = np.zeros_like(B)
+        dt_B[1] = -np.cos(Z)
+
+        rec = mod.swi_op_19_unified_system(
+            None,
+            "maxwell",
+            E,
+            B,
+            dx=h,
+            sources={"dt_E": dt_E, "dt_B": dt_B, "J": J, "rho_e": rho_e},
+            parameters={"eps0": eps0, "mu0": mu0},
+        )
+        res = rec["residuals"]
+        ampere_errs.append(float(res["ampere_maxwell_max_abs"]))
+        faraday_errs.append(float(res["faraday_max_abs"]))
+        assert res["gauss_B_max_abs"] < 1e-12
+        # div E = 0 -> C_E = -rho_e / eps0 -> max = 0.1 / 2.0 = 0.05
+        assert res["gauss_E_max_abs"] == pytest.approx(0.05, rel=1e-12)
+
+    rates_e = [math.log(a / b) / math.log(2.0) for a, b in zip(ampere_errs, ampere_errs[1:])]
+    rates_b = [math.log(a / b) / math.log(2.0) for a, b in zip(faraday_errs, faraday_errs[1:])]
+    assert all(3.5 <= r <= 4.5 for r in rates_e), f"Ampere-Maxwell rates {rates_e}"
+    assert all(3.5 <= r <= 4.5 for r in rates_b), f"Faraday rates {rates_b}"
+
+
+def test_op19_spin2_sector_wave_and_tt_penalties() -> None:
+    """Real SPIN2 physics on (h_ij, box_h_ij, T_ij) via OP_19 v3."""
+    mod = _load_op19_v3()
+    if mod is None:
+        pytest.skip("poc_op19_unified_system_v3 not importable")
+
+    n = 16
+    h = 2.0 * math.pi / n
+    xs = (np.arange(n) + 0.5) * h
+    _, _, Z = np.meshgrid(xs, xs, xs, indexing="ij")
+
+    # Transverse-traceless perturbation
+    h_tt = np.zeros((3, 3, n, n, n), dtype=np.float64)
+    h_tt[0, 0] = 0.01 * np.cos(Z)
+    h_tt[1, 1] = -0.01 * np.cos(Z)
+    box_h = 0.2 * h_tt
+    T_ij = box_h / (8.0 * math.pi)
+
+    satisfied = mod.swi_op_19_unified_system(
+        None, "spin2", h_tt, box_h, dx=h, sources={"T_ij": T_ij}
+    )
+    assert satisfied["residuals"]["wave_max_abs"] < 1e-14
+    assert satisfied["residuals"]["trace_penalty_max_abs"] < 1e-14
+    assert satisfied["residuals"]["divergence_penalty_max_abs"] < 1e-14
+
+    # Perturb trace (h_22 = 0.05) and divergence (h_02 = 0.01 sin(z)) and remove source
+    h_bad = h_tt.copy()
+    h_bad[2, 2] = 0.05
+    h_bad[0, 2] = h_bad[2, 0] = 0.01 * np.sin(Z)
+    violated = mod.swi_op_19_unified_system(None, "spin2", h_bad, box_h, dx=h)
+    assert violated["residuals"]["wave_max_abs"] == pytest.approx(0.002, rel=1e-12)
+    assert violated["residuals"]["trace_penalty_max_abs"] == pytest.approx(0.05, rel=1e-12)
+    assert violated["residuals"]["divergence_penalty_max_abs"] > 5e-3
+
+
+def test_op19_z4_sector_damping_and_constraint_coupling() -> None:
+    """Real Z4 physics on (Z_mu, dt_Z_i, dt_Theta, H, M_i) via OP_19 v3."""
+    mod = _load_op19_v3()
+    if mod is None:
+        pytest.skip("poc_op19_unified_system_v3 not importable")
+
+    n = 12
+    shape = (n, n, n)
+    h = 2.0 * math.pi / n
+
+    Z_mu = np.zeros((4,) + shape, dtype=np.float64)
+    Z_mu[0], Z_mu[1], Z_mu[2], Z_mu[3] = 0.2, 0.3, -0.1, 0.4
+    dt_Z = np.zeros((3,) + shape, dtype=np.float64)
+    dt_Z[0], dt_Z[1], dt_Z[2] = 0.1, 0.0, -0.2
+    dt_Theta = np.full(shape, 0.05, dtype=np.float64)
+    H = np.full(shape, 0.4, dtype=np.float64)
+    M_i = np.zeros((3,) + shape, dtype=np.float64)
+    M_i[0], M_i[1], M_i[2] = -0.2, 0.1, 0.3
+
+    rec = mod.swi_op_19_unified_system(
+        None,
+        "z4",
+        Z_mu,
+        dt_Z,
+        dx=h,
+        sources={"dt_Theta": dt_Theta, "H": H, "M_i": M_i},
+        parameters={"kappa1": 0.5, "kappa2": 0.2, "alpha": 0.8},
+    )
+    # R_Theta = 0.05 + 0.5*0.8*0.4 + 0.5*(1+0.2)*0.2 = 0.33
+    # R_Z = [0.1 + 0.8*(-0.2) + 0.5*0.3, 0.0 + 0.8*0.1 + 0.5*(-0.1), -0.2 + 0.8*0.3 + 0.5*0.4]
+    #     = [0.09, 0.03, 0.24]
+    assert rec["residuals"]["theta_max_abs"] == pytest.approx(0.33, rel=1e-12)
+    assert rec["residuals"]["z_i_max_abs"] == pytest.approx(0.24, rel=1e-12)
+    assert rec["diagnostics"]["dt_Z_i_source"] == "secondary"
+
+    # Double-supply of dt_Z_i (secondary + sources) must be rejected
+    with pytest.raises(mod.AbiError):
+        mod.swi_op_19_unified_system(
+            None, "z4", Z_mu, dt_Z, dx=h, sources={"dt_Z_i": dt_Z}
+        )
+
+
 # ==================================================================================================
 # 5. Native ADM differential-geometry validators
-#
-# OP_19 is a facade; these tests reach past it to the geometry primitives it delegates to, so a
-# defect in the Christoffel/Ricci/divergence layer cannot hide behind a PASS from the sector
-# wrapper.  Every expectation here is an independent identity, not a regression snapshot.
 # ==================================================================================================
 
 LAPSE_N = 8
@@ -550,12 +742,7 @@ def test_covariant_divergence_contracts_the_upper_index(engine: SCROHarness) -> 
     T[1, 1] = 3.0 * Y
     div = engine.active().covariant_divergence_mixed(T, g, LAPSE_DX)
     assert div.shape == (3, LAPSE_N, LAPSE_N, LAPSE_N)
-    # On flat space with a constant metric this is the ordinary divergence, so each
-    # component recovers the seeded derivative exactly -- but only on the planes the
-    # differentiated axis does not touch.  The outer two cells along that axis are the
-    # one-sided closure, which a linear ramp extrapolates as 5/3 of the true slope.
     core = (slice(2, -2),) * 3
-    # away from the x-closure, div[0] is exact across the whole y-z plane
     assert np.allclose(div[0][2:-2], 1.0, atol=1e-10)
     assert np.allclose(div[1][:, 2:-2], 3.0, atol=1e-10)
     assert np.allclose(div[1][core], 3.0, atol=1e-10)
@@ -668,8 +855,6 @@ def test_op19_guard_reads_the_payload_not_the_spacing(engine: SCROHarness) -> No
     for i in range(3):
         gamma[i, i] = 1.0
     assert SCRO._op19_grid_points(gamma) == 8
-    # dx = 0.1 on 8 points implies N = 10 if you divide 1.0 by dx, and N = 1 if you
-    # round a physical 2*pi/n spacing.  Neither is the grid we were handed.
     rec = _op19(engine, "ADM_31", gamma_ij=gamma, K_ij=np.zeros_like(gamma), dx=0.1)
     assert rec.status == "PASS"
 

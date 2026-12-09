@@ -51,11 +51,13 @@ def built_certificate():
     if os.environ.get(_SELFTEST_ENV) == "1":
         pytest.skip("nested self-test run: the certificate comes from the outer process")
     module = _load_harness()
-    cached = getattr(module, "_SESSION_CERTIFICATE", None)
-    if cached is None:
-        cached = module.build_validation_certificate(timeout=600.0)
-        module._SESSION_CERTIFICATE = cached
-    return cached
+    # Routed through the memo, not built directly: the CLI test in this module and
+    # ``test_validation_suite`` both certify too, and on a bare ``pytest scro_validation`` the child
+    # process re-collects this module.  The memo replays a certificate whose census and materials
+    # still match, so the runs share one certification instead of nesting.
+    cached = module._memoized_certificate(timeout=600.0)
+    module._SESSION_CERTIFICATE = cached
+    yield cached
 
 
 @pytest.fixture(scope="module")
@@ -279,8 +281,14 @@ def test_certificate_reports_every_passing_suite_in_order(certificate):
     for suite in suites:
         assert suite["failed"] is False, suite
         assert suite["returncode"] == 0
-        assert suite["counts"]["passed"] > 0
         assert suite["stderr_tail"] == []
+        if suite.get("empty"):
+            # A suite gated behind an absent optional dependency (``importorskip`` at module
+            # scope) collects nothing: pytest exits 5 and the harness records it as a skip.
+            assert suite["counts"].get("passed", 0) == 0, suite
+            assert suite["counts"].get("skipped", 0) > 0, suite
+        else:
+            assert suite["counts"]["passed"] > 0, suite
 
 
 def test_certificate_totals_equal_the_sum_of_the_suites(certificate):
@@ -669,3 +677,110 @@ def test_verify_does_not_delete_the_certificate(harness, tmp_path):
     path.write_text("{}", encoding="utf-8")
     harness.run_self_test(out_path=str(path), verify_only=True)
     assert path.exists()
+
+
+def test_suite_material_hashes_track_shared_helpers_not_just_the_test_file(harness, tmp_path):
+    """A verdict can be flipped by a helper the suite imports, so the whole package must hash."""
+    m = harness._source_materials("scro_validation/test_pynr_crossvalidation.py")
+    assert "scro_validation/test_pynr_crossvalidation.py" in m
+    assert "scro_validation/conftest.py" in m
+    assert m["scro_validation/conftest.py"] == harness._sha256_file(
+        os.path.join(str(SCRO_DIR), "scro_validation", "conftest.py")
+    )
+
+
+def test_suite_material_hashes_change_when_a_sibling_helper_changes(harness, tmp_path, monkeypatch):
+    """Editing a shared helper must invalidate a recorded run for every suite in its package."""
+    suite = "scro_validation/test_pynr_crossvalidation.py"
+    before = harness._source_materials(suite)
+    module = "scro_validation.test_pynr_crossvalidation"
+    recorded = {
+        "schema": harness._SUITE_RESULTS_SCHEMA,
+        "suites": [{"suite": module, "modules": [module], "failed": False, "errors": 0}],
+        "materials": harness._suite_materials({"tests": [{"nodeid": suite}], "materials": before}),
+    }
+    monkeypatch.setattr(harness, "_read_suite_results", lambda: json.loads(json.dumps(recorded)))
+    suites = {module: [module]}
+    assert harness._reusable_suite_results(suites, timeout=1.0) is not None
+
+    # The helper's content changes on disk: the recorded verdict is no longer evidence.
+    real = harness._sha256_file
+    helper = os.path.join(str(SCRO_DIR), "scro_validation", "conftest.py")
+    monkeypatch.setattr(
+        harness, "_sha256_file", lambda f: "0" * 64 if os.path.abspath(f) == helper else real(f)
+    )
+    assert harness._reusable_suite_results(suites, timeout=1.0) is None
+
+
+def test_absent_optional_dependency_is_recorded_as_absent(harness, monkeypatch):
+    """Suites branch on ``importorskip``; installing or removing the package must invalidate."""
+    assert harness._module_fingerprint("scro_absent_dep_xyz") == (None, "")
+    key, value = harness._module_fingerprint("json")
+    assert key == "module:json"
+    assert value == harness._sha256_file(json.__file__)
+
+
+def _wholesale_skip_record():
+    """A suite that collected nothing because a module-level ``importorskip`` fired."""
+    module = "scro_validation.test_pynr_crossvalidation"
+    return {
+        "suite": "pynr_crossvalidation",
+        "modules": [module],
+        "failed": False,
+        "counts": {"passed": 0, "skipped": 1},
+        "empty": True,
+    }
+
+
+def test_a_wholesale_skip_still_records_the_suite_source(harness):
+    """No per-test entries means no outbox materials, so the roster must supply the source."""
+    record = _wholesale_skip_record()
+    materials = harness._suite_materials({"suites": [record], "tests": [], "materials": {}})
+    assert "scro_validation/test_pynr_crossvalidation.py" in materials
+    assert "scro_validation/conftest.py" in materials
+
+
+def test_a_wholesale_skip_is_not_replayed_after_the_suite_source_changes(harness, monkeypatch):
+    """Editing the module must invalidate a cached collection-time skip."""
+    record = _wholesale_skip_record()
+    recorded = {
+        "schema": harness._SUITE_RESULTS_SCHEMA,
+        "suites": [record],
+        "materials": harness._suite_materials({"suites": [record], "tests": [], "materials": {}}),
+    }
+    monkeypatch.setattr(harness, "_read_suite_results", lambda: json.loads(json.dumps(recorded)))
+    suites = {"pynr_crossvalidation": record["modules"]}
+    assert harness._reusable_suite_results(suites, timeout=1.0) is not None
+
+    real = harness._sha256_file
+    target = os.path.join(str(SCRO_DIR), "scro_validation", "test_pynr_crossvalidation.py")
+    monkeypatch.setattr(
+        harness, "_sha256_file", lambda f: "0" * 64 if os.path.abspath(f) == target else real(f)
+    )
+    assert harness._reusable_suite_results(suites, timeout=1.0) is None
+
+
+def test_installing_an_optional_dependency_invalidates_a_wholesale_skip(harness, monkeypatch):
+    """A skip caused by an absent package must not survive that package being installed."""
+    record = _wholesale_skip_record()
+    real_fingerprint = harness._module_fingerprint
+
+    def _absent(name):
+        return (None, "") if name == "pynr" else real_fingerprint(name)
+
+    monkeypatch.setattr(harness, "_module_fingerprint", _absent)
+    recorded = {
+        "schema": harness._SUITE_RESULTS_SCHEMA,
+        "suites": [record],
+        "materials": harness._suite_materials({"suites": [record], "tests": [], "materials": {}}),
+    }
+    assert "module:pynr" not in recorded["materials"]
+
+    monkeypatch.setattr(harness, "_read_suite_results", lambda: json.loads(json.dumps(recorded)))
+    suites = {"pynr_crossvalidation": record["modules"]}
+
+    def _present(name):
+        return ("module:pynr", "0" * 64) if name == "pynr" else real_fingerprint(name)
+
+    monkeypatch.setattr(harness, "_module_fingerprint", _present)
+    assert harness._reusable_suite_results(suites, timeout=1.0) is None

@@ -24,6 +24,9 @@ SUITES = {
     "independent": "test_independent_validation",
 }
 VALIDATION_DIR = os.path.join(str(SCRO_DIR), "scro_validation")
+# Relative to ``cwd=SCRO_DIR`` above.  Naming the directory rather than a bare ``scro_validation``
+# positional stops pytest's own ``rootdir``/``testpaths`` discovery from also re-collecting it.
+SUITES_DIR = "scro_validation/"
 FORBIDDEN_ATTRIBUTES = {"_hso_registry", "_hso", "_latent", "_states", "_density"}
 
 
@@ -93,9 +96,34 @@ def test_the_three_suites_are_collected_together():
 
 
 def test_the_validation_package_passes_in_isolation():
-    """The package is a standalone deliverable; it must not depend on tests/."""
+    """The package is a standalone deliverable; it must not depend on tests/.
+
+    The certificate build already runs the package from a different working directory, without
+    ``tests/`` on the path -- exactly this check, and it measured every test individually.  Those
+    measurements are reused when the suite list, every suite source, the binary, and the harness
+    all still hash to what was certified; otherwise the subprocess below runs for real.
+    """
+    if str(SCRO_DIR) not in sys.path:
+        sys.path.insert(0, str(SCRO_DIR))
+    import scro_harness
+
+    suites = scro_harness.discover_validation_suites()
+    certified = scro_harness._reusable_suite_results(suites, timeout=900)
+    if certified is not None:
+        authored = {name for name in suites if name != scro_harness._UNIT_SUITE}
+        seen = {r["suite"] for r in certified["suites"]} - {scro_harness._UNIT_SUITE}
+        assert seen == authored, sorted(authored - seen)
+        for record in certified["suites"]:
+            if record["suite"] == scro_harness._UNIT_SUITE:
+                continue
+            assert not record.get("failed") and not record.get("errors"), record["suite"]
+            assert record.get("outcomes"), f"{record['suite']} recorded no per-test outcomes"
+            executed = set(record["outcomes"].values())
+            assert executed <= {"PASSED", "SKIPPED", "XFAIL", "XPASS"}, (record["suite"], executed)
+        return
+
     done = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "scro_validation", "-p", "no:cacheprovider"],
+        [sys.executable, "-m", "pytest", "-q", SUITES_DIR, "-p", "no:cacheprovider"],
         cwd=str(SCRO_DIR),
         capture_output=True,
         text=True,

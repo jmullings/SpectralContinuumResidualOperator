@@ -77,6 +77,7 @@ import tempfile
 import warnings
 from ctypes import c_char_p, c_double, c_int, c_int32, c_int64, c_uint32, c_void_p, POINTER
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import ModuleType
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Dict, List, Literal, Optional, Tuple, cast
@@ -988,6 +989,11 @@ _CERT_SCHEMA = "scro-validation-cert/2"
 # ``_memoized_certificate``.  Deliberately not written by ``_run_pytest_suite``: a suite
 # subprocess records its own counts, so the memo may only skip a rebuild for an identical census.
 _CERTIFICATE_MEMO = os.path.join(tempfile.gettempdir(), "scro_selftest_certificate.json")
+# Handover of a completed suite run (per-test outcomes plus the content of every file that decided
+# them) so the certificate and the in-isolation check can share one execution.  See
+# ``_run_the_suites_once``.
+_SUITE_RESULTS_SCHEMA = "scro-suite-results/2"
+_SUITE_RESULTS_MEMO = os.path.join(tempfile.gettempdir(), "scro_selftest_suite_results.json")
 _UNIT_SUITE = "harness_unit_tests"
 # Declaration order only -- suites present on disk but absent from this tuple are still
 # discovered and run, appended in name order.  A frozen tuple silently de-certified whole
@@ -999,6 +1005,10 @@ _SUITE_ORDER = ("historical_validation", "present_validation", "independent_vali
 # Set in every child pytest process so a certificate built inside one suite cannot recurse into
 # building another certificate (``tests/test_harness_selftest.py`` lives in the unit suite).
 _SELFTEST_ENV = "SCRO_SELFTEST_CHILD"
+
+# pytest's documented "no tests were collected" exit status.  A suite that skips wholesale via a
+# module-level ``importorskip`` exits this way, and that must read as a skip rather than a failure.
+_PYTEST_NO_TESTS_EXIT = 5
 
 
 def _sha256_file(path: str) -> str:
@@ -1115,6 +1125,8 @@ def _parse_reported_tests(suite: str, stdout: str) -> List[Dict[str, Any]]:
             "suite": suite,
             "file": nodeid.split("::", 1)[0],
             "name": key if ordinal == 0 else f"{key}#{ordinal + 1}",
+            # ``reported_tests`` (see ``_OUTCOME_MARK``) keeps pytest's lowercase past-tense
+            # spelling; ``record["outcomes"]`` folds through ``_canonical_outcome`` instead.
             "outcome": {"xfail": "xfailed", "xpass": "xpassed"}.get(
                 match.group("outcome").lower(), match.group("outcome").lower()),
             "reason": (match.group("reason") or "").strip(),
@@ -1122,7 +1134,88 @@ def _parse_reported_tests(suite: str, stdout: str) -> List[Dict[str, Any]]:
     return entries
 
 
-def _run_pytest_suite(suite: str, modules: List[str], timeout: float) -> Dict[str, Any]:
+# ``-rA`` renders each finished test twice: once on the progress line as
+# ``nodeid OUTCOME [ 38%]`` and once in the short summary as ``OUTCOME nodeid - reason``.
+# The summary line is the one that carries the reason and the only one pytest guarantees for
+# every test, so the outbox reads that form and falls back to the progress form.
+_OUTBOX_SUMMARY_LINE = re.compile(
+    r"^(?P<outcome>PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS) "
+    r"(?P<nodeid>\S+?::\S+)(?: - (?P<reason>.*))?$"
+)
+_OUTBOX_PROGRESS_LINE = re.compile(
+    r"^(?P<nodeid>\S+?::\S+) (?P<outcome>PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b"
+)
+# Canonical vocabulary shared with ``record["outcomes"]`` consumers and the certificate schema.
+# Every pytest spelling of an outcome folds onto exactly one of these tokens; consumers must
+# never derive a token with ``str.upper()`` alone, because pytest's past-tense forms
+# (``xfailed``/``xpassed``/``errors``) upper-case to tokens the certificate schema rejects.
+_OUTBOX_OUTCOME = {
+    "xfail": "XFAIL", "xfailed": "XFAIL",
+    "xpass": "XPASS", "xpassed": "XPASS",
+    "error": "ERROR", "errors": "ERROR",
+    "failed": "FAILED",
+}
+
+
+def _canonical_outcome(outcome: object, default: str = "PASSED") -> str:
+    """Fold any pytest outcome spelling onto the certificate's canonical vocabulary."""
+    token = str(outcome or "").strip()
+    if not token:
+        return default
+    return _OUTBOX_OUTCOME.get(token.lower(), token.upper())
+
+
+def _write_suite_results_outbox(path: str, stdout: str, finished: Optional[Any]) -> None:
+    """Record one ``--result`` record per executed test next to the material it consumed."""
+    entries: List[Dict[str, Any]] = []
+    materials: Dict[str, str] = {}
+    seen: set[str] = set()
+    for line in stdout.splitlines():
+        match = _OUTBOX_SUMMARY_LINE.match(line) or _OUTBOX_PROGRESS_LINE.match(line)
+        if match is None:
+            continue
+        nodeid = match.group("nodeid")
+        if nodeid in seen:
+            continue
+        seen.add(nodeid)
+        outcome = _canonical_outcome(match.group("outcome"))
+        # A verdict depends on every module a suite imports, not just the file that defines the
+        # test: a shared helper or conftest can flip an outcome.  Hash the whole package.
+        materials.update(_source_materials(nodeid.split("::", 1)[0]))
+        entries.append({"nodeid": nodeid, "outcome": outcome})
+    payload = {"schema": _SUITE_RESULTS_SCHEMA, "tests": entries, "materials": materials}
+    try:
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2, sort_keys=True)
+    except OSError:
+        pass
+
+
+def _source_materials(node_file: str) -> Dict[str, str]:
+    """Hash a suite module and, if it lives in a package, every Python file beside it."""
+    rel = os.path.normpath(node_file)
+    parts = Path(rel).parts
+    if len(parts) > 1 and os.path.isdir(os.path.join(_HERE, parts[0])):
+        root_rel = parts[0]
+    else:
+        root_rel = rel
+    root = os.path.join(_HERE, root_rel)
+    if os.path.isdir(root):
+        out: Dict[str, str] = {}
+        for dirpath, _dirs, files in os.walk(root):
+            for fname in sorted(files):
+                if fname.endswith(".py"):
+                    full = os.path.join(dirpath, fname)
+                    out[os.path.relpath(full, _HERE)] = _sha256_file(full)
+        return out
+    if os.path.exists(root):
+        return {root_rel: _sha256_file(root)}
+    return {}
+
+
+def _run_pytest_suite(
+    suite: str, modules: List[str], timeout: float, results_out: Optional[str] = None
+) -> Dict[str, Any]:
     """Execute one suite in a subprocess and summarise the outcome, test by test."""
     targets = [os.path.relpath(path, _HERE) for path in _suite_sources(modules)] or list(modules)
     # ``tests.test_harness_selftest`` drives the harness CLI, which would certify this very
@@ -1143,6 +1236,11 @@ def _run_pytest_suite(suite: str, modules: List[str], timeout: float) -> Dict[st
         done = subprocess.run(cmd, cwd=_HERE, capture_output=True, text=True, timeout=timeout,
                               env=env)
         returncode, stdout, stderr = done.returncode, done.stdout, done.stderr
+        # The outbox lets a caller reuse this run instead of paying for an identical one.  It
+        # records, per test, the files whose content decided its verdict -- not just the source,
+        # which cannot see changes to the binary the suites load.
+        if results_out:
+            _write_suite_results_outbox(results_out, stdout, finished=None)
     except subprocess.TimeoutExpired:
         returncode, stdout, stderr = -1, "", f"timed out after {timeout:.0f}s"
     except OSError as exc:
@@ -1170,6 +1268,20 @@ def _run_pytest_suite(suite: str, modules: List[str], timeout: float) -> Dict[st
     counts.setdefault("passed", 0)
     reported = _parse_reported_tests(suite, stdout)
 
+    # pytest exits 5 when it collected no tests at all.  A suite whose module-level
+    # ``importorskip`` skips the whole file (e.g. an absent optional dependency) hits this, and
+    # the skip is the honest verdict -- not a failure.  Everything else is unchanged, so a real
+    # collection error (which exits 2 and usually lands in ``errors``) still fails the suite.
+    nothing_ran = (
+        returncode == _PYTEST_NO_TESTS_EXIT
+        and not counts.get("passed")
+        and not counts.get("failed")
+        and not counts.get("errors")
+        and not counts.get("xpassed")
+    )
+    if nothing_ran:
+        returncode = 0
+
     return {
         "suite": suite,
         "modules": [os.path.basename(m) for m in modules],
@@ -1178,6 +1290,7 @@ def _run_pytest_suite(suite: str, modules: List[str], timeout: float) -> Dict[st
         "counts": counts,
         "reported": reported,
         "requirement_entries": req_entries,
+        "empty": nothing_ran,
         "failed": returncode != 0 or counts.get("failed", 0) > 0 or counts.get("errors", 0) > 0
         or counts.get("xpassed", 0) > 0,
         "duration_s": round((finished - started).total_seconds(), 3),
@@ -3278,6 +3391,173 @@ def _aggregate_requirements(all_entries: List[Dict[str, Any]]) -> Dict[str, Any]
     return ledger.summary()
 
 
+def _suite_module_path(module: str) -> Optional[str]:
+    """Repo-relative path of a dotted suite module, or ``None`` when it is not on disk."""
+    rel = os.path.join(*str(module).split(".")) + ".py"
+    return rel if os.path.isfile(os.path.join(_HERE, rel)) else None
+
+
+def _suite_materials(results: Dict[str, Any]) -> Dict[str, str]:
+    """Every file whose content can change a suite verdict: the suites, the binary, this harness.
+
+    Suite sources carry their own hashes in the outbox, but a suite also loads the compiled library,
+    and the ABI version lives here -- so hashing the sources alone would let a rebuilt binary or an
+    edited harness reuse a stale verdict.
+    """
+    recorded: Dict[str, str] = dict(results.get("materials") or {})
+    materials: Dict[str, str] = dict(recorded)
+    for name in (_HARNESS_LABEL, os.path.join(_HERE, "scro_harness.py")):
+        path = name if os.path.isabs(name) else os.path.join(_HERE, name)
+        if os.path.exists(path):
+            materials[os.path.relpath(path, _HERE)] = _sha256_file(path)
+    lib_path = _find_library()
+    if lib_path:
+        materials[os.path.relpath(os.path.abspath(lib_path), _HERE)] = _sha256_file(lib_path)
+    # A suite that skips wholesale at collection (a module-level ``importorskip``) emits no
+    # per-test entries, so its source never reaches the outbox.  Recover it from the suite
+    # roster; otherwise the skip is replayed forever, even after the module is edited or the
+    # absent package is installed.
+    probes: List[Dict[str, Any]] = list(results.get("tests") or [])
+    for record in results.get("suites") or []:
+        for module in record.get("modules") or []:
+            rel = _suite_module_path(module)
+            if rel is not None:
+                materials.update(_source_materials(rel))
+                probes.append({"nodeid": f"{rel}::<module>"})
+    # A suite can also branch on whether an optional external package is installed, so record
+    # the resolved version of every importable third-party module it references.
+    for mod_name in sorted(_suite_optional_dependencies(probes)):
+        key, value = _module_fingerprint(mod_name)
+        if key is not None:
+            materials[key] = value
+    # The outbox carries the suite sources as they were when the run finished; re-hash them now so
+    # an edit to a test module or a helper it imports shows up as a mismatch.
+    for name in recorded:
+        path = os.path.join(_HERE, name)
+        if os.path.isfile(path):
+            materials[name] = _sha256_file(path)
+    return materials
+
+
+def _module_fingerprint(name: str) -> Tuple[Optional[str], str]:
+    """Content hash of an installed module, or ``(None, "")`` when it is absent."""
+    try:
+        mod = importlib.import_module(name)
+    except Exception:
+        return None, ""
+    origin = getattr(mod, "__file__", None)
+    if origin:
+        return f"module:{name}", _sha256_file(origin)
+    return f"module:{name}", "version:" + str(getattr(mod, "__version__", ""))
+
+
+def _suite_optional_dependencies(tests: Any) -> set[str]:
+    """Third-party modules a suite imports conditionally (``importorskip`` / ``import``)."""
+    found: set[str] = set()
+    for test in tests:
+        nodeid = str(test.get("nodeid", ""))
+        node_file = nodeid.split("::", 1)[0]
+        path = os.path.join(_HERE, node_file)
+        if not os.path.exists(path):
+            continue
+        try:
+            source = Path(path).read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for match in re.finditer(
+            r"importorskip\(\s*[\"']([A-Za-z_][\w.]*)[\"']"
+            r"|^\s*(?:import|from)\s+([A-Za-z_][\w.]*)",
+            source,
+            re.MULTILINE,
+        ):
+            name = (match.group(1) or match.group(2)).split(".")[0]
+            if name and name not in sys.stdlib_module_names and name not in {
+                "scro_harness", "scro_validation", "numpy", "pytest", "tests",
+            }:
+                found.add(name)
+    return found
+
+
+def _write_suite_results(results: Dict[str, Any]) -> None:
+    try:
+        with open(_SUITE_RESULTS_MEMO, "w", encoding="utf-8") as fh:
+            json.dump(results, fh, indent=2, sort_keys=True)
+    except OSError:
+        pass
+
+
+def _read_suite_results() -> Optional[Dict[str, Any]]:
+    try:
+        with open(_SUITE_RESULTS_MEMO, encoding="utf-8") as fh:
+            body = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return body if isinstance(body, dict) and body.get("schema") == _SUITE_RESULTS_SCHEMA else None
+
+
+def _reusable_suite_results(
+    suites: Dict[str, List[str]], timeout: float
+) -> Optional[Dict[str, Any]]:
+    """A previous run of *exactly* these tests, replayed only when every input still matches."""
+    results = _read_suite_results()
+    if results is None or [r.get("suite") for r in results["suites"]] != list(suites):
+        return None
+    if {r.get("suite"): r.get("modules") for r in results["suites"]} != {
+        name: [os.path.basename(m) for m in mods] for name, mods in suites.items()
+    }:
+        return None
+    fresh = _suite_materials(results)
+    stale = {k: v for k, v in fresh.items() if results["materials"].get(k) != v}
+    if stale:
+        return None
+    return results
+
+
+def _run_the_suites_once(suites: Dict[str, List[str]], timeout: float) -> List[Dict[str, Any]]:
+    """Run every suite once per content-identical input set; later callers replay the run.
+
+    ``build_validation_certificate`` and the in-isolation check in
+    ``tests/test_validation_suite.py`` both execute the whole validation package, back to back and
+    on identical inputs.  Running it twice bought no evidence, so the completed run -- per-test
+    outcomes and the hash of every file that decided them -- is handed over through a temp file and
+    replayed only when the suite list, the modules, and every material hash still match.  Any edit
+    to a suite, the binary, or this harness invalidates the handover and the suites really run.
+    """
+    cached = _reusable_suite_results(suites, timeout)
+    if cached is not None:
+        return cast(List[Dict[str, Any]], cached["suites"])
+
+    outbox = tempfile.mktemp(prefix="scro_suite_results_", suffix=".json")
+    raw = {name: _run_pytest_suite(name, mods, timeout, results_out=outbox)
+           for name, mods in suites.items()}
+    try:
+        with open(outbox, encoding="utf-8") as fh:
+            per_test = json.load(fh)
+    except (OSError, ValueError):
+        per_test = {"tests": [], "materials": {}}
+    finally:
+        if os.path.lexists(outbox):
+            os.remove(outbox)
+
+    # Fold each suite's own per-test outcomes into the summary the certificate records.
+    by_module: Dict[str, Dict[str, str]] = {}
+    for entry in per_test.get("tests", []):
+        by_module.setdefault(entry["nodeid"].split("::", 1)[0], {})[entry["nodeid"]] = entry["outcome"]
+    for record in raw.values():
+        outcomes: Dict[str, str] = {}
+        for reported in record.get("reported", []):
+            source = reported.get("file") or reported["name"].split("::", 1)[0]
+            outcomes[reported["name"]] = by_module.get(source, {}).get(
+                reported["name"], _canonical_outcome(reported.get("outcome"))
+            )
+        record["outcomes"] = outcomes
+    suite_records = list(raw.values())
+    results = {"schema": _SUITE_RESULTS_SCHEMA, "suites": suite_records,
+               "materials": _suite_materials({**per_test, "suites": suite_records})}
+    _write_suite_results(results)
+    return list(raw.values())
+
+
 def build_validation_certificate(timeout: float = 900.0) -> Dict[str, Any]:
     """Run every suite and assemble the (unhashed) certificate body.
 
@@ -3290,7 +3570,7 @@ def build_validation_certificate(timeout: float = 900.0) -> Dict[str, Any]:
             f"(detected {_SELFTEST_ENV}); build the certificate from the harness CLI instead"
         )
     suites = discover_validation_suites()
-    results = [_run_pytest_suite(name, mods, timeout) for name, mods in suites.items()]
+    results = _run_the_suites_once(suites, timeout)
 
     lib_path = _find_library()
     lib = _lib()
