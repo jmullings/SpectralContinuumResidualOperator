@@ -7,6 +7,11 @@ pytest>=7.0
 mypy>=1.10
 sympy>=1.12  # scro_validation/test_symbolic_equations.py: exact algebra of docs/main.tex eqs
 
+# External numerical-relativity data paths (independent of the compiled image).
+# pynr ships h5py/numba/scipy, giving both the pyNR cross-validation and the Carpet
+# HDF5 reader the dependencies they need.
+pynr>=0.1.0  # scro_validation/test_pynr_crossvalidation.py: ET-structured reference evolver
+
 # Server stack (server/): GraphQL API over the residual operator image
 strawberry-graphql[asgi]>=0.235
 starlette>=0.37

@@ -6,9 +6,11 @@
 <h1 align="center">Spectral Continuum Residual Operator (SCRO)</h1>
 
 <p align="center">
-  <a href="scro_validation/"><img src="https://img.shields.io/badge/Regression%20Suites-502%20Tests%20%2F%203%20xfail-success?style=flat-square" alt="Validation Suite"></a>
+  <a href="scro_validation/"><img src="https://img.shields.io/badge/Regression%20Suites-893%20Tests%20%2F%203%20xfail-success?style=flat-square" alt="Validation Suite"></a>
   <a href="#c-abi-specification-libscrodylib"><img src="https://img.shields.io/badge/ABI-v1%20Stable-blue?style=flat-square" alt="ABI Version"></a>
   <a href="scro_harness.py"><img src="https://img.shields.io/badge/Python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.14-blue?style=flat-square" alt="Python Version"></a>
+  <a href="https://einsteintoolkit.org/"><img src="https://img.shields.io/badge/External%20Ingest-Einstein%20Toolkit%20(ADMBase)-teal?style=flat-square" alt="Einstein Toolkit ADMBase"></a>
+  <a href="https://pypi.org/project/pynr/"><img src="https://img.shields.io/badge/Cross--Code%20Suite-pyNR%20(Carpet%20HDF5)-teal?style=flat-square" alt="pyNR Cross-Validation"></a>
   <a href="#licence-and-evaluation-window"><img src="https://img.shields.io/badge/License%20Status-Active%20(Expires%202027--06--01)-brightgreen?style=flat-square" alt="License Gate"></a>
   <a href="#cryptographic-provenance--audit"><img src="https://img.shields.io/badge/Cert%20SHA--256-recomputed%20per%20run-black?style=flat-square" alt="Certificate SHA-256"></a>
   <a href="https://doi.org/10.5281/zenodo.24945497"><img src="https://img.shields.io/badge/DOI-10.5281%2Fzenodo.24945497-blue?style=flat-square" alt="DOI 10.5281/zenodo.24945497"></a>
@@ -18,7 +20,13 @@
 **A native-compiled residual-evaluation harness for numerical relativity, relativistic hydrodynamics, and boundary-localized plasma electrodynamics.**
 
 > **Scope notice.** This is a functionality-verified evaluation harness. Every test it runs is named in
-> the self-test certificate — see [Validated Behaviour](#validated-behaviour).
+> the self-test certificate — see [Validated Behaviour](#validated-behaviour). External cross-code suites
+> are environment-gated: when external simulation datasets or optional solvers are absent, those gates are
+> recorded explicitly as `NOT_EVALUATED` / `skipped` rather than counted as external validation passes.
+
+**External validation integrations:**
+* **[Einstein Toolkit](https://einsteintoolkit.org/)** ([`scro_validation/test_einstein_toolkit_crossvalidation.py`](scro_validation/test_einstein_toolkit_crossvalidation.py)) — canonical `ADMBase` ingestion via `kuibit` (`SimDir`) and Carpet/CarpetX HDF5 with strict metadata verification, ghost-zone reconciliation, independent 7-stage ADM reconstruction, aligned temporal-derivative evolution checks (`OP_05`, `OP_06`, `OP_14`), and multi-resolution convergence gates (`SCRO_ET_SIMDIR` / `SCRO_ET_HDF5` / `SCRO_ET_SIMDIRS` / `SCRO_ET_HDF5_SERIES`).
+* **[pyNR](https://pypi.org/project/pynr/)** ([`scro_validation/test_pynr_crossvalidation.py`](scro_validation/test_pynr_crossvalidation.py)) — independent external 3+1 ADM solver cross-validation consuming `pynr` Carpet HDF5 output with axis-order restoration, gauge-wave constraint/curvature/evolution cross-checks, puncture-aware Schwarzschild exterior verification, and three-resolution convergence ladders (`SCRO_PYNR_SIMDIR` / `SCRO_PYNR_BH_SIMDIR` / `SCRO_PYNR_SIMDIRS`, or `SCRO_PYNR_ALLOW_LIVE=1`).
 
 **Publication:** [Spectral Continuum Residual Operator: Dual-Record Verification Architecture for Numerical Relativity](https://doi.org/10.5281/zenodo.24945497) — Working paper, v1.0.1 (Zenodo, 2026-12-07), DOI `10.5281/zenodo.24945497`.
 **Overview article:** [Spectral Continuum Residual Operator (LinkedIn)](https://www.linkedin.com/pulse/spectral-continuum-residual-operator-jason-mullings-d0lbf).
