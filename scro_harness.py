@@ -1085,51 +1085,111 @@ def _fingerprinted_sources(suites: Dict[str, List[str]]) -> Dict[str, str]:
     return {os.path.relpath(path, _HERE): _sha256_file(path) for path in paths if os.path.exists(path)}
 
 
+# A node id is a path, any number of ``::`` class/function segments, and an optional
+# ``[param]`` tail.  Parameters may themselves contain ``::`` or spaces, so the tail is
+# matched as a whole bracket rather than by excluding characters.
+_NODEID = r"[^\s:]+?::(?:[^:\[\]\s-]|-(?! )|\[[^\]]*\])+(?:::(?:[^:\[\]\s-]|-(?! )|\[[^\]]*\])+)*"
+# ``-rA`` short summary forms: ``OUTCOME nodeid[ - reason]`` for a passed/failed/xfailed test,
+# and ``SKIPPED [ [N]] file.py:line: reason``, whose location is where the skip was raised rather
+# than the test's node id.  Tests skipping at the same place fold onto one line carrying the
+# multiplicity ``[N]``, so that count must be expanded or those tests vanish from the report.
 _REPORT_LINE = re.compile(
-    r"^(?P<outcome>PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS) (?P<file>\S+?::[^:]+?)"
-    r"(?: \[(?P<n>\d+)\])?(?: - (?P<reason>.*))?$"
+    rf"^(?P<outcome>PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS) "
+    rf"(?:(?P<file>{_NODEID}?)(?: - (?P<note>.*))?|(?:\[(?P<n>\d+)\] )?"
+    rf"(?P<skip_file>[^\s:]+\.py):(?P<line>\d+): (?P<reason>.*))$"
 )
-# pytest renders skips as a file/line pair rather than a node id, at every verbosity.
-_SKIP_LINE = re.compile(
-    r"^SKIPPED (?:\[\d+\] )?(?P<file>\S+?):(?P<line>\d+): (?P<reason>.*)$"
+# ``-v`` progress form: ``nodeid OUTCOME [ 38%]``.  Without ``-rA`` this is the only line
+# pytest emits per test, so it is parsed too.
+_PROGRESS_LINE = re.compile(
+    rf"^(?P<file>{_NODEID}) +(?P<outcome>PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)"
+    r" +\[ *\d+%\]$"
 )
+_REPORTED_OUTCOME = {"xfail": "xfailed", "xpass": "xpassed"}
+# Section headers pytest prints between the summary blocks; anything reported under one is not
+# a verdict.  ``SHORT TEST SUMMARY INFO`` follows the per-outcome blocks, so it resets ``None``.
+_SUMMARY_SECTION = re.compile(r"^=+ (?P<name>[A-Z][A-Z /]+) =+$")
+_VERDICT_SECTIONS = {"PASSES", "FAILURES", "ERRORS", "XFAILS", "XPASSES", "SKIPS"}
 
 
 def _parse_reported_tests(suite: str, stdout: str) -> List[Dict[str, Any]]:
-    """Itemise the per-test verdict lines pytest emits when started with ``-rA -v``."""
-    seen: Dict[str, int] = {}
-    entries: List[Dict[str, Any]] = []
+    """Itemise every test verdict in the pytest output produced by ``-rA -v``.
+
+    ``-v`` names each test as it finishes, which is the only place a parametrised test is told
+    apart by node id.  The ``-rA`` summary repeats those node ids and adds the reason, but the
+    skip lines carry the ``file.py:line`` that *skipped* the test rather than the test's own
+    node id, and tests sharing a location collapse onto identical lines.  So both views are
+    read, each in the order pytest wrote them:
+
+    * verdicts come from the progress lines, in execution order;
+    * skips take their reason from the matching summary line -- one line per skipped test,
+      however pytest folded them -- and keep their progress node id so the report names the
+      test that skipped rather than the module line that raised the skip; that also stops
+      distinct skips sharing a location from collapsing into a misread ``#N`` ordinal;
+    * everything else takes that summary line's reason (``XFAIL``/``FAILED`` trails);
+    * a test the summary never reached (the terminal may cut it off) keeps its progress name.
+
+    Without ``-rA`` the progress names are used as they stand.
+    """
+    progress = []
+    summary: List[Dict[str, Any]] = []
+    # ``None`` means "outside the outcome blocks": the node ids inside individual FAILURES
+    # tracebacks are not verdicts and must not be mistaken for them.
+    section = None
     for line in stdout.splitlines():
-        match = _REPORT_LINE.match(line.strip())
-        if not match:
-            skip = _SKIP_LINE.match(line.strip())
-            if skip is None:
-                continue
-            ordinal = seen.get(skip.group("file"), 0)
-            seen[skip.group("file")] = ordinal + 1
-            entries.append({
-                "suite": suite,
-                "file": skip.group("file"),
-                "name": f"{skip.group('file')}:{skip.group('line')}"
-                        + (f"#{ordinal + 1}" if ordinal else ""),
-                "outcome": "skipped",
-                "reason": skip.group("reason").strip(),
-            })
+        stripped = line.strip()
+        header = _SUMMARY_SECTION.match(stripped)
+        if header:
+            section = header.group("name") if header.group("name") in _VERDICT_SECTIONS else None
             continue
+        match = _PROGRESS_LINE.match(stripped)
+        if match is not None:
+            progress.append(match)
+            continue
+        if section is None:
+            continue
+        match = _REPORT_LINE.match(stripped)
+        if match is None:
+            continue
+        count = int(match.group("n") or 1)
+        summary.extend({
+            "outcome": match.group("outcome"),
+            "nodeid": match.group("file") or f"{match.group('skip_file')}:{match.group('line')}",
+            "reason": (match.group("reason") or match.group("note") or "").strip(),
+        } for _ in range(count))
+
+    entries: List[Dict[str, Any]] = []
+    ordinal: Dict[str, int] = {}
+    # The summary is grouped by outcome rather than ordered by execution, and skip lines name the
+    # ``file.py:line`` that raised the skip instead of the test, so a skip takes the next unconsumed
+    # line with its outcome from the same module.  A test the terminal never got to keeps the name
+    # from its progress line.
+    consumed: set = set()
+    for match in progress:
+        outcome = match.group("outcome")
         nodeid = match.group("file")
-        parametrisation = match.group("n")
-        key = f"{nodeid}[{parametrisation}]" if parametrisation else nodeid
-        ordinal = seen.get(key, 0)
-        seen[key] = ordinal + 1
+        reason = ""
+        module = nodeid.split("::", 1)[0].split(":", 1)[0]
+        for index, line in enumerate(summary):
+            if index in consumed or line["outcome"] != outcome:
+                continue
+            if outcome == "SKIPPED":
+                same = line["nodeid"].split("::", 1)[0].split(":", 1)[0] == module
+            else:
+                same = line["nodeid"] == nodeid
+            if same:
+                consumed.add(index)
+                reason = line["reason"]
+                break
+        position = ordinal.get(nodeid, 0)
+        ordinal[nodeid] = position + 1
         entries.append({
             "suite": suite,
-            "file": nodeid.split("::", 1)[0],
-            "name": key if ordinal == 0 else f"{key}#{ordinal + 1}",
-            # ``reported_tests`` (see ``_OUTCOME_MARK``) keeps pytest's lowercase past-tense
-            # spelling; ``record["outcomes"]`` folds through ``_canonical_outcome`` instead.
-            "outcome": {"xfail": "xfailed", "xpass": "xpassed"}.get(
-                match.group("outcome").lower(), match.group("outcome").lower()),
-            "reason": (match.group("reason") or "").strip(),
+            "file": nodeid.split("::", 1)[0].split(":", 1)[0],
+            "name": nodeid if position == 0 else f"{nodeid}#{position + 1}",
+            # ``reported_tests`` keeps pytest's lowercase past-tense spelling; ``record
+            # ["outcomes"]`` folds through ``_canonical_outcome`` instead.
+            "outcome": _REPORTED_OUTCOME.get(outcome.lower(), outcome.lower()),
+            "reason": reason,
         })
     return entries
 
@@ -1260,11 +1320,11 @@ def _run_pytest_suite(
     tail = [ln for ln in stdout.strip().splitlines() if ln.strip()]
     summary = tail[-1] if tail else ""
     counts: Dict[str, int] = {}
-    for word in ("passed", "failed", "error", "errors", "skipped", "xfailed", "xpassed"):
-        match = re.search(rf"(\d+) {word}\b", summary)
+    for word in ("passed", "failed", "errors", "skipped", "xfailed", "xpassed"):
+        # pytest prints either ``1 error`` or ``2 errors``; both belong in the same bucket.
+        match = re.search(rf"(\d+) {word[:-1] if word == 'errors' else word}s?\b", summary)
         if match:
-            key = "errors" if word == "errors" else word
-            counts[key] = counts.get(key, 0) + int(match.group(1))
+            counts[word] = counts.get(word, 0) + int(match.group(1))
     counts.setdefault("passed", 0)
     reported = _parse_reported_tests(suite, stdout)
 

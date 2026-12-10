@@ -238,6 +238,47 @@ def test_reported_tests_identify_each_test_uniquely(certificate):
     assert len(keys) == len(set(keys))
 
 
+def test_reported_tests_parse_colons_and_collapsed_skip_locations(harness):
+    """Parametrised ``::`` ids and skips sharing one location must each be counted once.
+
+    Needs a real parse rather than a fixture: the terminal reports double-spaced progress
+    columns, collapses skips onto a single ``file.py:line``, and repeats node ids inside
+    FAILURES tracebacks, none of which a hand-built certificate exercises.  The skipped tests
+    are named, not their shared ``a.py:12`` location: that location is where ``importorskip``
+    bailed, and using it as a name would file the test under a module line and hide which test
+    is not being evaluated.
+    """
+    stdout = "\n".join([
+        "============================= test session starts ==============================",
+        "a.py::TestC::test_p[p::q] PASSED   [ 10%]",
+        "a.py::TestC::test_q PASSED [ 20%]",
+        "a.py::test_skip_a SKIPPED [ 30%]",
+        "a.py::test_skip_b SKIPPED [ 40%]",
+        "a.py::test_bad FAILED [ 50%]",
+        "==================================== FAILURES ===================================",
+        "_____________________________ test_bad _____________________________",
+        "E   assert 1 == 2",
+        "=========================== short test summary info ============================",
+        "PASSED a.py::TestC::test_p[p::q]",
+        "PASSED a.py::TestC::test_q",
+        "SKIPPED a.py:12: no accelerator",
+        "SKIPPED a.py:12: no accelerator",
+        "FAILED a.py::test_bad - AssertionError: 1 != 2",
+        "=================== 2 passed, 2 skipped, 1 failed in 0.10s ===================",
+    ])
+    entries = harness._parse_reported_tests("demo", stdout)
+    assert [(e["outcome"], e["name"]) for e in entries] == [
+        ("passed", "a.py::TestC::test_p[p::q]"),
+        ("passed", "a.py::TestC::test_q"),
+        ("skipped", "a.py::test_skip_a"),
+        ("skipped", "a.py::test_skip_b"),
+        ("failed", "a.py::test_bad"),
+    ]
+    skipped = [e["reason"] for e in entries if e["outcome"] == "skipped"]
+    assert skipped == ["no accelerator"] * 2
+    assert entries[-1]["reason"] == "AssertionError: 1 != 2"
+
+
 def test_the_printed_report_lists_the_validation_suites_only(certificate, capsys):
     harness_mod = _load_harness()
     harness_mod._print_reported_tests(certificate["reported_tests"])

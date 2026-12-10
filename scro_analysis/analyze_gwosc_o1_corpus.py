@@ -1,37 +1,69 @@
 #!/usr/bin/env python3
 """
-SCRO Budgeted Corpus Review for ``astro-legacy-archive/gwosc-o1-strain`` (v2.3)
+SCRO Budgeted Corpus Review for ``astro-legacy-archive/gwosc-o1-strain`` (v3.0)
 ===============================================================================
+
+v3.0 is a behaviour-preserving refactor of v2.3:
+
+* every SCRO evaluation goes through the flat interface via ``scro_typed.ScroClient``
+  (``scro_interface.scro_flat_call``) instead of calling engine methods directly;
+* the module is ``mypy --strict`` clean with no ``Any`` in its own signatures and no
+  ``type: ignore`` comments (optional third-party packages sit behind ``Protocol`` s);
+* CLI arguments are parsed into a frozen ``GwoscArgs`` dataclass, and the report
+  structures are ``TypedDict`` s, so a misspelled key is a type error.
+
+The JSON written to disk keeps the v2.3 schema.
 """
 from __future__ import annotations
 
 import argparse
-from bisect import bisect_right
 import concurrent.futures
 import dataclasses
-import datetime as dt
+import importlib
+import itertools
 import json
 import math
-import os
 import re
-import resource
 import sys
 import time
+from bisect import bisect_right
 from collections import Counter, defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Literal, NotRequired, Protocol, TextIO, TypedDict
 
 import numpy as np
+from numpy.typing import NDArray
+
+from scro_typed import (
+    EngineHandle,
+    F64Array,
+    JsonObject,
+    JsonValue,
+    ResidualRecord,
+    ScroClient,
+    StatSummary,
+    StreamingStat,
+    TimingAccumulator,
+    TimingSummary,
+    Verdict,
+    as_float,
+    as_mapping,
+    as_str,
+    dumps_line,
+    evaluate_gates,
+    hub_api,
+    jsonable,
+    jsonable_object,
+    now_utc_iso,
+    peak_rss_mb,
+    repo_item_path_size,
+    write_json,
+)
+from scro_typed import hub_download as _hub_download
 
 _DEFAULT_ROOT = Path(__file__).resolve().parent.parent
-
-
-def _import_scro(repo_root: Path) -> Any:
-    if str(repo_root) not in sys.path:
-        sys.path.insert(0, str(repo_root))
-    import scro_harness as SCRO  # type: ignore[import-not-found]
-    return SCRO
-
 
 DATASET_REPO = "astro-legacy-archive/gwosc-o1-strain"
 SAMPLE_RATE_HZ = 16_384
@@ -48,7 +80,7 @@ DQ_CBC_ALL_MASK = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3)
 DQ_BURST_ALL_MASK = (1 << 0) | (1 << 4) | (1 << 5) | (1 << 6)
 
 # Injmask bits 0..4: set bit => named hardware injection is ABSENT
-INJ_BITS: Dict[int, str] = {
+INJ_BITS: dict[int, str] = {
     0: "NO_CBC_HW_INJ",
     1: "NO_BURST_HW_INJ",
     2: "NO_DETCHAR_HW_INJ",
@@ -57,176 +89,332 @@ INJ_BITS: Dict[int, str] = {
 }
 INJ_ALL_ABSENT_MASK = 0b11111
 
-O1_KNOWN_EVENTS: Dict[str, int] = {
+O1_KNOWN_EVENTS: dict[str, int] = {
     "GW150914": 1126259462,
     "GW151012": 1128678900,
     "GW151226": 1135136350,
 }
 
-
-def jsonable(obj: Any) -> Any:
-    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        return jsonable(dataclasses.asdict(obj))
-    if isinstance(obj, dict):
-        return {str(k): jsonable(v) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)):
-        return [jsonable(v) for v in obj]
-    if isinstance(obj, (bool, np.bool_)):
-        return bool(obj)
-    if isinstance(obj, (int, np.integer)):
-        return int(obj)
-    if isinstance(obj, (float, np.floating)):
-        v = float(obj)
-        return v if math.isfinite(v) else None
-    if isinstance(obj, np.ndarray):
-        return [jsonable(v) for v in obj.ravel().tolist()]
-    if obj is None or isinstance(obj, str):
-        return obj
-    if hasattr(obj, "item"):
-        return jsonable(obj.item())
-    return str(obj)
+BudgetMode = Literal["strict", "masks-plus-strain"]
+Category = Literal["NO_DATA", "DQ_FAILED", "HAS_HW_INJECTION", "CLEAN_SCIENCE"]
+MaskArray = NDArray[np.uint8]
+Mask32 = NDArray[np.uint32]
+Pencil = tuple[int, int, int]
 
 
-def write_json(path: Path, payload: Any) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + f".{os.getpid()}.tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(jsonable(payload), fh, indent=2, sort_keys=True, allow_nan=False)
-        fh.write("\n")
-    os.replace(tmp, path)
+# ==================================================================================================
+# Typed views of the optional third-party libraries (pyarrow / huggingface_hub)
+# ==================================================================================================
+
+class ParquetColumnMeta(Protocol):
+    @property
+    def total_compressed_size(self) -> int: ...
 
 
-def peak_rss_mb() -> float:
-    raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    rss_bytes = raw if sys.platform == "darwin" else raw * 1024
-    return round(rss_bytes / (1024.0 * 1024.0), 2)
+class ParquetRowGroupMeta(Protocol):
+    @property
+    def num_rows(self) -> int: ...
+    @property
+    def num_columns(self) -> int: ...
+    def column(self, i: int) -> ParquetColumnMeta: ...
 
 
-class StreamingStat:
-    """O(1)-memory Welford running stats + bounded reservoir for percentiles."""
-
-    def __init__(self, reservoir_size: int = 4096, seed: int = 2026) -> None:
-        self.count = 0
-        self.total = 0.0
-        self.mean = 0.0
-        self.m2 = 0.0
-        self.min_val = math.inf
-        self.max_val = -math.inf
-        self._cap = reservoir_size
-        self._res: List[float] = []
-        self._rng = np.random.default_rng(seed)
-
-    def add(self, value: float) -> None:
-        v = float(value)
-        if not math.isfinite(v):
-            return
-        self.count += 1
-        self.total += v
-        if v < self.min_val:
-            self.min_val = v
-        if v > self.max_val:
-            self.max_val = v
-        delta = v - self.mean
-        self.mean += delta / self.count
-        self.m2 += delta * (v - self.mean)
-
-        if len(self._res) < self._cap:
-            self._res.append(v)
-        else:
-            j = int(self._rng.integers(0, self.count))
-            if j < self._cap:
-                self._res[j] = v
-
-    def to_dict(self, scale: float = 1.0) -> Dict[str, Any]:
-        if self.count == 0:
-            return {"count": 0}
-        arr = np.asarray(self._res, dtype=np.float64) * scale
-        std = math.sqrt(self.m2 / (self.count - 1)) if self.count > 1 else 0.0
-        return {
-            "count": self.count,
-            "total": self.total * scale,
-            "mean": self.mean * scale,
-            "std": std * scale,
-            "min": self.min_val * scale,
-            "median": float(np.median(arr)),
-            "p95": float(np.percentile(arr, 95)),
-            "max": self.max_val * scale,
-            "percentiles_exact": self.count <= self._cap,
-        }
+class ParquetFileMeta(Protocol):
+    @property
+    def num_rows(self) -> int: ...
+    @property
+    def metadata(self) -> Mapping[bytes, bytes] | None: ...
+    def row_group(self, i: int) -> ParquetRowGroupMeta: ...
 
 
-class TimingAccumulator:
-    def __init__(self, reservoir_size: int = 4096) -> None:
-        self._cap = reservoir_size
-        self._stats: Dict[str, StreamingStat] = {}
-
-    def record(self, key: str, elapsed_s: float) -> None:
-        st = self._stats.get(key)
-        if st is None:
-            st = StreamingStat(reservoir_size=self._cap)
-            self._stats[key] = st
-        st.add(elapsed_s)
-
-    def summary(self) -> Dict[str, Any]:
-        out: Dict[str, Any] = {}
-        for k, st in sorted(self._stats.items()):
-            d = st.to_dict(scale=1000.0)
-            if d["count"] == 0:
-                continue
-            out[k] = {
-                "count": d["count"],
-                "total_s": round(d["total"] / 1000.0, 6),
-                "mean_ms": round(d["mean"], 4),
-                "median_ms": round(d["median"], 4),
-                "p95_ms": round(d["p95"], 4),
-                "max_ms": round(d["max"], 4),
-                "percentiles_exact": d["percentiles_exact"],
-            }
-        return out
+class ArrowSchema(Protocol):
+    @property
+    def metadata(self) -> Mapping[bytes, bytes] | None: ...
 
 
-@dataclasses.dataclass
-class SCROEngines:
-    fd4: Any
-    fd6: Any
-    fft: Any
-    fd4_metric: Any
+class ArrowColumn(Protocol):
+    def to_numpy(self, zero_copy_only: bool = ...) -> NDArray[np.generic]: ...
 
 
-def create_scro_engines(harness: Any, dz_s: float, dz_metric: float) -> SCROEngines:
-    return SCROEngines(
-        fd4=harness.use("StandardGridSCRO", dx=dz_s, target_dim=9),
-        fd6=harness.use("HighOrderFD6SCRO", dx=dz_s, target_dim=9),
-        fft=harness.use("FourierSpectralSCRO", dx=dz_s, target_dim=9),
-        fd4_metric=harness.use("StandardGridSCRO", dx=dz_metric, target_dim=9),
+class ArrowTable(Protocol):
+    def column(self, name: str) -> ArrowColumn: ...
+
+
+class ParquetFileLike(Protocol):
+    @property
+    def metadata(self) -> ParquetFileMeta: ...
+    @property
+    def schema_arrow(self) -> ArrowSchema: ...
+    @property
+    def num_row_groups(self) -> int: ...
+    def read(self, columns: list[str]) -> ArrowTable: ...
+    def read_row_group(self, i: int, columns: list[str]) -> ArrowTable: ...
+
+
+class ClosableFile(Protocol):
+    def close(self) -> None: ...
+
+
+class HfFileSystemLike(Protocol):
+    def open(self, path: str, mode: str) -> ClosableFile: ...
+
+
+def _make_hf_filesystem() -> HfFileSystemLike:
+    fs: HfFileSystemLike = importlib.import_module("huggingface_hub").HfFileSystem()
+    return fs
+
+
+def _parquet_file(source: ClosableFile | str) -> ParquetFileLike:
+    pf: ParquetFileLike = importlib.import_module("pyarrow.parquet").ParquetFile(source)
+    return pf
+
+
+# ==================================================================================================
+# Report structures
+# ==================================================================================================
+
+class Op11Inspection(TypedDict):
+    status: str
+    gate_verdict: Verdict
+    residuals: dict[str, float]
+    gates: JsonObject
+    failed_gates: JsonObject
+    gates_ok: bool
+    commutation_raw: JsonValue
+    metadata: JsonObject
+
+
+class Op11Payload(TypedDict, total=False):
+    coord_scale_ms_per_s: float
+    dx_lt_ms: float
+    travelling_max_abs_lt_ms_inv2: float
+    static_max_abs_lt_ms_inv2: float
+    travelling_max_abs: float
+    static_max_abs: float
+    isaacson_unscaled_estimate: float | None
+    cancellation_ratio_stat_over_trav: float | None
+    travelling_status: str
+    static_status: str
+    travelling_verdict: Verdict
+    static_verdict: Verdict
+    travelling_gates: JsonObject
+    static_gates: JsonObject
+    travelling_failed_gates: JsonObject
+    static_failed_gates: JsonObject
+    travelling_gates_ok: bool
+    static_gates_ok: bool
+    travelling_residuals: dict[str, float]
+    static_residuals: dict[str, float]
+    travelling_metadata: JsonObject
+    static_metadata: JsonObject
+
+
+class Op19Payload(TypedDict):
+    status: str
+    max_abs_residual: float
+    residuals: dict[str, float]
+
+
+class StencilDispersion(TypedDict):
+    fd4_vs_fd6_d1_rel: float
+    fd4_vs_fd6_d2_rel: float
+    fd6_vs_fft_tapered_d1_rel: float
+
+
+class DerivativeRelation(TypedDict):
+    max_abs_dt_plus_c_dz: float
+    max_abs_dt_minus_c_dz: float
+    relative_dt_plus_c_dz: float
+    relative_dt_minus_c_dz: float
+    derivative_scale: float
+
+
+class WindowRecord(TypedDict):
+    detector: str
+    span_id: str
+    gps_sec: int
+    sample_offset: int
+    dqmask: int
+    injmask: int
+    category: Category
+    tier2_evaluated: bool
+    n_win: int
+    strain_rms: float
+    strain_peak_abs: float
+    underflow_risk_unscaled_float64: bool
+    metric_scale_lambda: float
+    stencil_dispersion: StencilDispersion
+    derivative_relation: DerivativeRelation
+    op09_wave_residual_max_abs: float
+    op05_same_scheme_residual_max_abs: float
+    op05_cross_scheme_residual_max_abs: float
+    op05_latent_bures_from_prev: float | None
+    op05_latent_fidelity_from_prev: float | None
+    op11: Op11Payload
+    op19: dict[str, Op19Payload]
+
+
+class PreflightReport(TypedDict):
+    licence_expired: bool
+    self_check: JsonObject
+    nan_propagation_verified: bool
+    op09_travelling_wave_residual: float
+    op09_sign_defect_residual: float
+    op05_clean_residual: float
+    op05_sign_defect_residual: float
+    op11_analytic_ms_test_ab: JsonObject
+
+
+class CatalogSummary(TypedDict):
+    repo: str
+    total_parquet_files_listed: int
+    unmatched_parquet_files: list[str]
+    selected_detectors: list[str]
+    span_counts: dict[str, int]
+    total_spans: int
+    incomplete_spans: list[str]
+    missing_mask_sizes: int
+    overlapping_spans: list[str]
+    total_duration_seconds: dict[str, int]
+    expected_strain_rows: dict[str, int]
+
+
+class CoincidenceReport(TypedDict):
+    coincident_clean_seconds: int
+    coincident_segments: int
+    sample_segments: list[tuple[int, int]]
+
+
+class CbcPartition(TypedDict):
+    CLEAN_SCIENCE: int
+    HAS_HW_INJECTION: int
+    DQ_FAILED: int
+    NO_DATA: int
+
+
+class QualityFlags(TypedDict):
+    seconds_data_present: int
+    seconds_clean_cbc_flag: int
+    seconds_clean_burst_flag: int
+    seconds_dq_failed_flag: int
+    seconds_hw_injected_flag: int
+    injection_type_seconds: dict[str, int]
+
+
+class DetectorTotals(TypedDict):
+    spans: int
+    total_seconds: int
+    mask_bytes_compressed: int
+    mutually_exclusive_cbc_partition_s: CbcPartition
+    overlapping_quality_flags_s: QualityFlags
+    timestream_failures: list[str]
+
+
+class EventDetectorCoverage(TypedDict):
+    span_id: str
+    dqmask: int
+    injmask: int
+    classification: Category
+
+
+class EventCoverage(TypedDict):
+    gps: int
+    detectors: dict[str, EventDetectorCoverage]
+
+
+class FailedSpan(TypedDict):
+    span_id: str
+    error: str
+
+
+class CensusReport(TypedDict):
+    mask_bytes_estimated_payload: int
+    mask_budget_truncated: bool
+    unprocessed_mask_spans: list[str]
+    skipped_incomplete_spans: list[str]
+    failed_mask_spans: list[FailedSpan]
+    totals_by_detector: dict[str, DetectorTotals]
+    coincidence: CoincidenceReport
+    known_o1_event_coverage: dict[str, EventCoverage]
+
+
+class SpanStreamStat(TypedDict):
+    span_id: str
+    detector: str
+    timestream_verified: bool
+    timestream_errors: list[str]
+    num_row_groups_in_file: int
+    data_row_groups_in_file: int
+    row_groups_sampled: int
+    strain_bytes_compressed_payload: int
+    rows_read: int
+    seconds_audited: int
+    nonfinite_samples_total: int
+    nan_samples_total: int
+    inf_samples_total: int
+    nonfinite_during_data_bit_seconds: int
+    windows_evaluated: int
+    tier2_windows_evaluated: int
+    nan_propagation_observed: bool
+
+
+class WindowAggregate(TypedDict):
+    total_windows: int
+    by_category: dict[str, dict[str, StatSummary]]
+    tier2_windows: NotRequired[int]
+    underflow_risk_unscaled_float64_windows: NotRequired[int]
+    op11_travelling_verdicts: NotRequired[dict[str, int]]
+    op11_static_verdicts: NotRequired[dict[str, int]]
+    op11_travelling_failed_gate_counts: NotRequired[dict[str, int]]
+    op11_static_failed_gate_counts: NotRequired[dict[str, int]]
+
+
+# ==================================================================================================
+# Engines and scratch buffers
+# ==================================================================================================
+
+@dataclass(frozen=True)
+class ScroEngines:
+    fd4: EngineHandle
+    fd6: EngineHandle
+    fft: EngineHandle
+    fd4_metric: EngineHandle
+
+
+def create_scro_engines(client: ScroClient, dz_s: float, dz_metric: float) -> ScroEngines:
+    return ScroEngines(
+        fd4=client.engine("StandardGridSCRO", dz_s, 9),
+        fd6=client.engine("HighOrderFD6SCRO", dz_s, 9),
+        fft=client.engine("FourierSpectralSCRO", dz_s, 9),
+        fd4_metric=client.engine("StandardGridSCRO", dz_metric, 9),
     )
 
 
-@dataclasses.dataclass
+@dataclass
 class WindowScratch:
     n_win: int
-    pencil: Tuple[int, int, int]
-    zero_scalar: np.ndarray
-    one_scalar: np.ndarray
-    zero_tensor3: np.ndarray
-    taper_1d: np.ndarray
-    dt_gamma: np.ndarray
-    K_same: np.ndarray
-    K_cross: np.ndarray
-    gamma3: np.ndarray
-    K3: np.ndarray
-    g4_trav: np.ndarray
-    dt_g4: np.ndarray
-    dtt_g4: np.ndarray
-    g4_stat: np.ndarray
+    pencil: Pencil
+    zero_scalar: F64Array
+    one_scalar: F64Array
+    zero_tensor3: F64Array
+    taper_1d: F64Array
+    dt_gamma: F64Array
+    K_same: F64Array
+    K_cross: F64Array
+    gamma3: F64Array
+    K3: F64Array
+    g4_trav: F64Array
+    dt_g4: F64Array
+    dtt_g4: F64Array
+    g4_stat: F64Array
 
     @classmethod
-    def create(cls, n_win: int) -> "WindowScratch":
-        pencil = (PENCIL_TRANSVERSE, PENCIL_TRANSVERSE, n_win)
+    def create(cls, n_win: int) -> WindowScratch:
+        pencil: Pencil = (PENCIL_TRANSVERSE, PENCIL_TRANSVERSE, n_win)
         z_s = np.zeros(pencil, dtype=np.float64)
         o_s = np.ones(pencil, dtype=np.float64)
         z_t3 = np.zeros((3, 3) + pencil, dtype=np.float64)
-        taper = np.hanning(n_win)
+        taper = np.asarray(np.hanning(n_win), dtype=np.float64)
         for arr in (z_s, o_s, z_t3, taper):
             arr.setflags(write=False)
 
@@ -249,25 +437,21 @@ class WindowScratch:
         )
 
 
-def _record_residuals_dict(rec: Any) -> Dict[str, float]:
-    return {
-        "mean_abs_residual": float(rec.mean_abs_residual),
-        "rms_residual": float(rec.rms_residual),
-        "max_abs_residual": float(rec.max_abs_residual),
-    }
+# ==================================================================================================
+# Span descriptors
+# ==================================================================================================
 
-
-@dataclasses.dataclass(frozen=True)
+@dataclass(frozen=True)
 class SpanDescriptor:
     detector: str
     gps_start: int
     gps_stop: int
-    strain_file: Optional[str]
-    dqmask_file: Optional[str]
-    injmask_file: Optional[str]
-    strain_repo_bytes: Optional[int] = None
-    dqmask_repo_bytes: Optional[int] = None
-    injmask_repo_bytes: Optional[int] = None
+    strain_file: str | None
+    dqmask_file: str | None
+    injmask_file: str | None
+    strain_repo_bytes: int | None = None
+    dqmask_repo_bytes: int | None = None
+    injmask_repo_bytes: int | None = None
 
     @property
     def span_id(self) -> str:
@@ -282,13 +466,13 @@ class SpanDescriptor:
         return bool(self.strain_file and self.dqmask_file and self.injmask_file)
 
     @property
-    def mask_repo_bytes(self) -> Optional[int]:
+    def mask_repo_bytes(self) -> int | None:
         if self.dqmask_repo_bytes is None or self.injmask_repo_bytes is None:
             return None
         return self.dqmask_repo_bytes + self.injmask_repo_bytes
 
 
-@dataclasses.dataclass
+@dataclass
 class SpanMaskSummary:
     span_id: str
     detector: str
@@ -305,55 +489,59 @@ class SpanMaskSummary:
     seconds_clean_burst_flag: int = 0
     seconds_dq_failed_flag: int = 0
     seconds_hw_injected_flag: int = 0
-    injection_type_seconds: Dict[str, int] = dataclasses.field(default_factory=dict)
+    injection_type_seconds: dict[str, int] = dataclasses.field(default_factory=dict)
     timestream_verified: bool = False
-    timestream_errors: List[str] = dataclasses.field(default_factory=list)
+    timestream_errors: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class MaskCensus:
+    summaries: list[SpanMaskSummary]
+    report: CensusReport
+    packed_masks: dict[str, MaskArray]
+    mask_bytes: int
+    truncated: bool
 
 
 # ==================================================================================================
 # Stage 1 & 2: Corpus Discovery & Batched Size Resolution
 # ==================================================================================================
 
-def _resolve_missing_sizes(api: Any, file_sizes: Dict[str, int], paths: Sequence[str]) -> None:
+def _resolve_missing_sizes(file_sizes: dict[str, int], paths: Sequence[str]) -> None:
     missing = [p for p in paths if p not in file_sizes]
     if not missing:
         return
-    get_info = getattr(api, "get_paths_info", None)
-    if callable(get_info):
-        for i in range(0, len(missing), 500):
-            chunk = missing[i : i + 500]
-            for info in get_info(repo_id=DATASET_REPO, repo_type="dataset", paths=chunk):
-                p = getattr(info, "path", None)
-                sz = getattr(info, "size", None)
-                if p and isinstance(sz, int):
-                    file_sizes[p] = sz
+    api = hub_api()
+    for i in range(0, len(missing), 500):
+        chunk = missing[i : i + 500]
+        for info in api.get_paths_info(repo_id=DATASET_REPO, repo_type="dataset", paths=chunk):
+            p, sz = repo_item_path_size(info)
+            if p and sz is not None:
+                file_sizes[p] = sz
 
 
-def discover_corpus_spans(detectors: Sequence[str]) -> Tuple[List[SpanDescriptor], Dict[str, Any]]:
-    from huggingface_hub import HfApi  # type: ignore[import-not-found]
-
-    api = HfApi()
-    file_sizes: Dict[str, int] = {}
-    parquet_files: List[str] = []
+def discover_corpus_spans(detectors: Sequence[str]) -> tuple[list[SpanDescriptor], CatalogSummary]:
+    api = hub_api()
+    file_sizes: dict[str, int] = {}
+    parquet_files: list[str] = []
 
     for item in api.list_repo_tree(repo_id=DATASET_REPO, repo_type="dataset", recursive=True):
-        path = getattr(item, "path", "")
+        path, sz = repo_item_path_size(item)
         if path.endswith(".parquet"):
             parquet_files.append(path)
-            sz = getattr(item, "size", None)
-            if isinstance(sz, int):
+            if sz is not None:
                 file_sizes[path] = sz
     parquet_files.sort()
 
     # Batch-resolve any mask file sizes that list_repo_tree omitted
     mask_paths = [p for p in parquet_files if p.endswith(("-DQmask.parquet", "-Injmask.parquet"))]
-    _resolve_missing_sizes(api, file_sizes, mask_paths)
+    _resolve_missing_sizes(file_sizes, mask_paths)
 
-    grouped: Dict[Tuple[str, int, int], Dict[str, str]] = defaultdict(dict)
-    unmatched: List[str] = []
+    grouped: dict[tuple[str, int, int], dict[str, str]] = defaultdict(dict)
+    unmatched: list[str] = []
 
     for fname in parquet_files:
-        base = os.path.basename(fname)
+        base = fname.rsplit("/", 1)[-1]
         m = FILENAME_RE.match(base)
         if not m:
             unmatched.append(fname)
@@ -364,8 +552,8 @@ def discover_corpus_spans(detectors: Sequence[str]) -> Tuple[List[SpanDescriptor
         key = (det, int(m.group("gps_start")), int(m.group("gps_stop")))
         grouped[key][m.group("column")] = fname
 
-    spans: List[SpanDescriptor] = []
-    for (det, start, stop) in sorted(grouped):
+    spans: list[SpanDescriptor] = []
+    for det, start, stop in sorted(grouped):
         cols = grouped[(det, start, stop)]
         sf, df, inf = cols.get("Strain"), cols.get("DQmask"), cols.get("Injmask")
         spans.append(
@@ -385,17 +573,17 @@ def discover_corpus_spans(detectors: Sequence[str]) -> Tuple[List[SpanDescriptor
     incomplete = [s.span_id for s in spans if not s.is_complete]
     missing_mask_sizes = sum(1 for s in spans if s.is_complete and s.mask_repo_bytes is None)
     by_det = Counter(s.detector for s in spans)
-    dur_by_det: Dict[str, int] = defaultdict(int)
-    overlaps: List[str] = []
+    dur_by_det: dict[str, int] = defaultdict(int)
+    overlaps: list[str] = []
 
-    prev_end: Dict[str, int] = {}
+    prev_end: dict[str, int] = {}
     for s in spans:
         dur_by_det[s.detector] += s.duration_s
         if s.detector in prev_end and s.gps_start < prev_end[s.detector]:
             overlaps.append(f"{s.span_id} overlaps previous end {prev_end[s.detector]}")
         prev_end[s.detector] = max(prev_end.get(s.detector, 0), s.gps_stop)
 
-    summary = {
+    summary: CatalogSummary = {
         "repo": DATASET_REPO,
         "total_parquet_files_listed": len(parquet_files),
         "unmatched_parquet_files": unmatched,
@@ -411,51 +599,42 @@ def discover_corpus_spans(detectors: Sequence[str]) -> Tuple[List[SpanDescriptor
     return spans, summary
 
 
-def _open_parquet_stream(hf_fs: Any, rel_path: str) -> Tuple[Any, Any]:
+def _open_parquet_stream(hf_fs: HfFileSystemLike, rel_path: str) -> tuple[ParquetFileLike, ClosableFile]:
     """Single-threaded streaming Parquet opener (used for large Strain files in Stage 4)."""
-    import pyarrow.parquet as pq  # type: ignore[import-untyped]
-
     uri = f"datasets/{DATASET_REPO}/{rel_path}"
     f = hf_fs.open(uri, "rb")
-    return pq.ParquetFile(f), f
+    return _parquet_file(f), f
 
 
-def _open_parquet_cached(rel_path: str) -> Any:
+def _open_parquet_cached(rel_path: str) -> ParquetFileLike:
     """Thread-safe, cache-backed Parquet opener for small mask files (Stage 3)."""
-    from huggingface_hub import hf_hub_download  # type: ignore[import-not-found]
-    import pyarrow.parquet as pq  # type: ignore[import-untyped]
-
-    local_path = hf_hub_download(
-        repo_id=DATASET_REPO,
-        repo_type="dataset",
-        filename=rel_path,
-    )
-    return pq.ParquetFile(local_path)
+    return _parquet_file(_hub_download(DATASET_REPO, rel_path))
 
 
-def _compressed_rg_bytes(pf: Any, rg_idx: int) -> int:
+def _compressed_rg_bytes(pf: ParquetFileLike, rg_idx: int) -> int:
     rg = pf.metadata.row_group(rg_idx)
     return sum(rg.column(c).total_compressed_size for c in range(rg.num_columns))
 
 
-def _compressed_file_bytes(pf: Any) -> int:
+def _compressed_file_bytes(pf: ParquetFileLike) -> int:
     return sum(_compressed_rg_bytes(pf, i) for i in range(pf.num_row_groups))
 
 
 def _validate_timestream_metadata(
-    pf: Any, expected_det: str, expected_start: int, expected_stop: int, expected_rate: int
-) -> Tuple[bool, List[str]]:
-    errors: List[str] = []
+    pf: ParquetFileLike, expected_det: str, expected_start: int, expected_stop: int, expected_rate: int
+) -> tuple[bool, list[str]]:
+    errors: list[str] = []
     raw_meta = pf.metadata.metadata or pf.schema_arrow.metadata or {}
     if b"timestream" not in raw_meta:
         return False, ["missing b'timestream' Parquet schema metadata"]
 
     try:
-        ts = json.loads(raw_meta[b"timestream"].decode("utf-8"))
-    except Exception as exc:
+        parsed: object = json.loads(raw_meta[b"timestream"].decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
         return False, [f"invalid b'timestream' JSON: {exc}"]
 
-    sampling = ts.get("sampling", {})
+    ts = as_mapping(parsed)
+    sampling = as_mapping(ts.get("sampling"))
     exp_dur = expected_stop - expected_start
     exp_rows = exp_dur * expected_rate
 
@@ -477,7 +656,7 @@ def _validate_timestream_metadata(
     return len(errors) == 0, errors
 
 
-def classify_second(dq: int, inj: int) -> str:
+def classify_second(dq: int, inj: int) -> Category:
     if (dq & DQ_DATA_BIT) == 0:
         return "NO_DATA"
     if (dq & DQ_CBC_ALL_MASK) != DQ_CBC_ALL_MASK:
@@ -487,26 +666,22 @@ def classify_second(dq: int, inj: int) -> str:
     return "CLEAN_SCIENCE"
 
 
-def _load_span_masks_cached(span: SpanDescriptor) -> Tuple[SpanMaskSummary, np.ndarray, np.ndarray]:
+def _load_span_masks_cached(span: SpanDescriptor) -> tuple[SpanMaskSummary, Mask32, Mask32]:
     if not span.dqmask_file or not span.injmask_file:
         raise ValueError(f"Span {span.span_id} is missing mask files")
 
     pf_dq = _open_parquet_cached(span.dqmask_file)
-    ok_dq, err_dq = _validate_timestream_metadata(
-        pf_dq, span.detector, span.gps_start, span.gps_stop, 1
-    )
+    ok_dq, err_dq = _validate_timestream_metadata(pf_dq, span.detector, span.gps_start, span.gps_stop, 1)
     dq_bytes = span.dqmask_repo_bytes or _compressed_file_bytes(pf_dq)
     dq_arr = pf_dq.read(columns=["DQmask"]).column("DQmask").to_numpy(zero_copy_only=False)
 
     pf_inj = _open_parquet_cached(span.injmask_file)
-    ok_inj, err_inj = _validate_timestream_metadata(
-        pf_inj, span.detector, span.gps_start, span.gps_stop, 1
-    )
+    ok_inj, err_inj = _validate_timestream_metadata(pf_inj, span.detector, span.gps_start, span.gps_stop, 1)
     inj_bytes = span.injmask_repo_bytes or _compressed_file_bytes(pf_inj)
     inj_arr = pf_inj.read(columns=["Injmask"]).column("Injmask").to_numpy(zero_copy_only=False)
 
-    dq_u = np.asarray(dq_arr, dtype=np.uint32)
-    inj_u = np.asarray(inj_arr, dtype=np.uint32)
+    dq_u: Mask32 = np.asarray(dq_arr, dtype=np.uint32)
+    inj_u: Mask32 = np.asarray(inj_arr, dtype=np.uint32)
 
     data_ok = (dq_u & DQ_DATA_BIT) != 0
     cbc_ok = (dq_u & DQ_CBC_ALL_MASK) == DQ_CBC_ALL_MASK
@@ -518,7 +693,7 @@ def _load_span_masks_cached(span: SpanDescriptor) -> Tuple[SpanMaskSummary, np.n
     part_hw_inj = data_ok & cbc_ok & ~inj_absent
     part_clean = data_ok & cbc_ok & inj_absent
 
-    inj_counts: Dict[str, int] = {}
+    inj_counts: dict[str, int] = {}
     for bit, name in INJ_BITS.items():
         present = int(np.sum(data_ok & ((inj_u & (1 << bit)) == 0)))
         if present > 0:
@@ -547,7 +722,7 @@ def _load_span_masks_cached(span: SpanDescriptor) -> Tuple[SpanMaskSummary, np.n
     return summary, dq_u, inj_u
 
 
-def _extract_true_intervals(gps_start: int, mask_bool: np.ndarray) -> List[Tuple[int, int]]:
+def _extract_true_intervals(gps_start: int, mask_bool: NDArray[np.bool_]) -> list[tuple[int, int]]:
     if mask_bool.size == 0 or not np.any(mask_bool):
         return []
     padded = np.concatenate(([False], mask_bool, [False]))
@@ -558,8 +733,8 @@ def _extract_true_intervals(gps_start: int, mask_bool: np.ndarray) -> List[Tuple
 
 
 def compute_coincident_intervals(
-    clean_intervals_by_det: Dict[str, List[Tuple[int, int]]]
-) -> Dict[str, Any]:
+    clean_intervals_by_det: Mapping[str, list[tuple[int, int]]]
+) -> CoincidenceReport:
     h1 = sorted(clean_intervals_by_det.get("H1", []))
     l1 = sorted(clean_intervals_by_det.get("L1", []))
     if not h1 or not l1:
@@ -567,7 +742,7 @@ def compute_coincident_intervals(
 
     i = j = 0
     total_s = 0
-    segments: List[Tuple[int, int]] = []
+    segments: list[tuple[int, int]] = []
     while i < len(h1) and j < len(l1):
         a0, a1 = h1[i]
         b0, b1 = l1[j]
@@ -587,19 +762,46 @@ def compute_coincident_intervals(
     }
 
 
+def _detector_totals(sub: Sequence[SpanMaskSummary]) -> DetectorTotals:
+    inj_agg: dict[str, int] = defaultdict(int)
+    for s in sub:
+        for k, v in s.injection_type_seconds.items():
+            inj_agg[k] += v
+    return {
+        "spans": len(sub),
+        "total_seconds": sum(s.duration_s for s in sub),
+        "mask_bytes_compressed": sum(s.mask_bytes_compressed for s in sub),
+        "mutually_exclusive_cbc_partition_s": {
+            "CLEAN_SCIENCE": sum(s.partition_clean_science_s for s in sub),
+            "HAS_HW_INJECTION": sum(s.partition_has_hw_injection_s for s in sub),
+            "DQ_FAILED": sum(s.partition_dq_failed_s for s in sub),
+            "NO_DATA": sum(s.partition_no_data_s for s in sub),
+        },
+        "overlapping_quality_flags_s": {
+            "seconds_data_present": sum(s.seconds_data_present for s in sub),
+            "seconds_clean_cbc_flag": sum(s.seconds_clean_cbc_flag for s in sub),
+            "seconds_clean_burst_flag": sum(s.seconds_clean_burst_flag for s in sub),
+            "seconds_dq_failed_flag": sum(s.seconds_dq_failed_flag for s in sub),
+            "seconds_hw_injected_flag": sum(s.seconds_hw_injected_flag for s in sub),
+            "injection_type_seconds": dict(inj_agg),
+        },
+        "timestream_failures": [s.span_id for s in sub if not s.timestream_verified],
+    }
+
+
 def run_full_mask_census(
     spans: Sequence[SpanDescriptor],
     workers: int = 8,
-    max_mask_bytes: Optional[int] = None,
+    max_mask_bytes: int | None = None,
     verbose: bool = False,
-) -> Tuple[List[SpanMaskSummary], Dict[str, Any], Dict[str, np.ndarray], int, bool]:
+) -> MaskCensus:
     complete_spans = [s for s in spans if s.is_complete]
     skipped_incomplete = [s.span_id for s in spans if not s.is_complete]
     if skipped_incomplete:
         print(f"  [census] Skipping {len(skipped_incomplete)} incomplete spans: {skipped_incomplete[:5]}", flush=True)
 
-    selected_spans: List[SpanDescriptor] = []
-    unprocessed_spans: List[str] = []
+    selected_spans: list[SpanDescriptor] = []
+    unprocessed_spans: list[str] = []
     planned_bytes = 0
     budget_exhausted = False
 
@@ -622,14 +824,14 @@ def run_full_mask_census(
         flush=True,
     )
 
-    summaries: List[SpanMaskSummary] = []
-    failed_spans: List[Dict[str, str]] = []
-    clean_intervals: Dict[str, List[Tuple[int, int]]] = defaultdict(list)
-    packed_masks: Dict[str, np.ndarray] = {}
+    summaries: list[SpanMaskSummary] = []
+    failed_spans: list[FailedSpan] = []
+    clean_intervals: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    packed_masks: dict[str, MaskArray] = {}
     total_mask_bytes = 0
     done_count = 0
 
-    # Fix 1 & 2: thread-safe hf_hub_download + as_completed + per-task timeout & logging
+    # thread-safe hf_hub_download + as_completed + per-task timeout & logging
     overall_timeout = max(300.0, total_sel * 10.0)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(_load_span_masks_cached, sp): sp for sp in selected_spans}
@@ -638,7 +840,7 @@ def run_full_mask_census(
             done_count += 1
             try:
                 summ, dq_u, inj_u = fut.result(timeout=60.0)
-            except Exception as exc:
+            except Exception as exc:  # noqa: BLE001
                 failed_spans.append({"span_id": sp.span_id, "error": repr(exc)})
                 print(f"  [census {done_count}/{total_sel}] {sp.span_id} FAILED: {exc!r}", flush=True)
                 continue
@@ -665,38 +867,14 @@ def run_full_mask_census(
 
     summaries.sort(key=lambda x: (x.detector, x.gps_start))
 
-    totals_by_det: Dict[str, Dict[str, Any]] = {}
+    totals_by_det: dict[str, DetectorTotals] = {}
     for det in sorted({s.detector for s in summaries}):
-        sub = [s for s in summaries if s.detector == det]
-        inj_agg: Dict[str, int] = defaultdict(int)
-        for s in sub:
-            for k, v in s.injection_type_seconds.items():
-                inj_agg[k] += v
-        totals_by_det[det] = {
-            "spans": len(sub),
-            "total_seconds": sum(s.duration_s for s in sub),
-            "mask_bytes_compressed": sum(s.mask_bytes_compressed for s in sub),
-            "mutually_exclusive_cbc_partition_s": {
-                "CLEAN_SCIENCE": sum(s.partition_clean_science_s for s in sub),
-                "HAS_HW_INJECTION": sum(s.partition_has_hw_injection_s for s in sub),
-                "DQ_FAILED": sum(s.partition_dq_failed_s for s in sub),
-                "NO_DATA": sum(s.partition_no_data_s for s in sub),
-            },
-            "overlapping_quality_flags_s": {
-                "seconds_data_present": sum(s.seconds_data_present for s in sub),
-                "seconds_clean_cbc_flag": sum(s.seconds_clean_cbc_flag for s in sub),
-                "seconds_clean_burst_flag": sum(s.seconds_clean_burst_flag for s in sub),
-                "seconds_dq_failed_flag": sum(s.seconds_dq_failed_flag for s in sub),
-                "seconds_hw_injected_flag": sum(s.seconds_hw_injected_flag for s in sub),
-                "injection_type_seconds": dict(inj_agg),
-            },
-            "timestream_failures": [s.span_id for s in sub if not s.timestream_verified],
-        }
+        totals_by_det[det] = _detector_totals([s for s in summaries if s.detector == det])
 
     coincidence = compute_coincident_intervals(clean_intervals)
-    event_coverage: Dict[str, Dict[str, Any]] = {}
+    event_coverage: dict[str, EventCoverage] = {}
     for ev_name, ev_gps in O1_KNOWN_EVENTS.items():
-        ev_info: Dict[str, Any] = {"gps": ev_gps, "detectors": {}}
+        ev_info: EventCoverage = {"gps": ev_gps, "detectors": {}}
         for s in summaries:
             if s.gps_start <= ev_gps < s.gps_stop and s.span_id in packed_masks:
                 m_arr = packed_masks[s.span_id]
@@ -711,7 +889,7 @@ def run_full_mask_census(
                 }
         event_coverage[ev_name] = ev_info
 
-    census_report = {
+    report: CensusReport = {
         "mask_bytes_estimated_payload": total_mask_bytes,
         "mask_budget_truncated": len(unprocessed_spans) > 0,
         "unprocessed_mask_spans": unprocessed_spans,
@@ -721,7 +899,13 @@ def run_full_mask_census(
         "coincidence": coincidence,
         "known_o1_event_coverage": event_coverage,
     }
-    return summaries, census_report, packed_masks, total_mask_bytes, len(unprocessed_spans) > 0
+    return MaskCensus(
+        summaries=summaries,
+        report=report,
+        packed_masks=packed_masks,
+        mask_bytes=total_mask_bytes,
+        truncated=len(unprocessed_spans) > 0,
+    )
 
 
 # ==================================================================================================
@@ -729,14 +913,14 @@ def run_full_mask_census(
 # ==================================================================================================
 
 def _build_tt_4d_metric(
-    h_3d: np.ndarray,
-    dt_h_3d: Optional[np.ndarray] = None,
-    dtt_h_3d: Optional[np.ndarray] = None,
+    h_3d: F64Array,
+    dt_h_3d: F64Array | None = None,
+    dtt_h_3d: F64Array | None = None,
     *,
-    g_out: Optional[np.ndarray] = None,
-    dt_out: Optional[np.ndarray] = None,
-    dtt_out: Optional[np.ndarray] = None,
-) -> Tuple[np.ndarray, Optional[np.ndarray], Optional[np.ndarray]]:
+    g_out: F64Array | None = None,
+    dt_out: F64Array | None = None,
+    dtt_out: F64Array | None = None,
+) -> tuple[F64Array, F64Array | None, F64Array | None]:
     grid = h_3d.shape
     if g_out is None:
         g = np.zeros((4, 4) + grid, dtype=np.float64)
@@ -748,7 +932,7 @@ def _build_tt_4d_metric(
     g[2, 2] = 1.0 - h_3d
     g[3, 3] = 1.0
 
-    dt_g = None
+    dt_g: F64Array | None = None
     if dt_h_3d is not None:
         if dt_out is None:
             dt_g = np.zeros_like(g)
@@ -758,7 +942,7 @@ def _build_tt_4d_metric(
         dt_g[1, 1] = dt_h_3d
         dt_g[2, 2] = -dt_h_3d
 
-    dtt_g = None
+    dtt_g: F64Array | None = None
     if dtt_h_3d is not None:
         if dtt_out is None:
             dtt_g = np.zeros_like(g)
@@ -771,139 +955,133 @@ def _build_tt_4d_metric(
     return g, dt_g, dtt_g
 
 
-def _inspect_op11_record(rec: Any) -> Dict[str, Any]:
-    gates = dict(rec.metadata.get("gates", {}))
-    failed = {name: val for name, val in gates.items() if val is not True}
-    if not gates:
-        verdict = "NOT_EVALUATED"
-    elif failed:
-        verdict = "FAIL"
-    else:
-        verdict = "PASS"
-
+def _inspect_op11_record(rec: ResidualRecord) -> Op11Inspection:
+    ev = evaluate_gates(rec.metadata)
     return {
         "status": rec.status,
-        "gate_verdict": verdict,
-        "residuals": _record_residuals_dict(rec),
-        "gates": gates,
-        "failed_gates": failed,
-        "gates_ok": verdict == "PASS",
-        "commutation_raw": rec.metadata.get("commutation"),
-        "metadata": jsonable(rec.metadata),
+        "gate_verdict": ev.verdict,
+        "residuals": rec.residuals(),
+        "gates": ev.gates,
+        "failed_gates": ev.failed,
+        "gates_ok": ev.ok,
+        "commutation_raw": jsonable(rec.metadata.get("commutation")),
+        "metadata": jsonable_object(rec.metadata),
     }
 
 
+_PREFLIGHT_OP11_KEYS = (
+    "testA_forward_one_sided",
+    "testA_backward_one_sided",
+    "testA_forward_periodic",
+    "testA_backward_periodic",
+)
+
+
 def run_op11_analytic_test_ab(
-    harness: Any, probe_amplitude: float, n_win: int = 64
-) -> Dict[str, Any]:
+    client: ScroClient, probe_amplitude: float, n_win: int = 64
+) -> dict[str, Op11Inspection]:
+    """Analytic OP_11 tests A (travelling) and B (static) in lt-ms units, keyed ``testA_*``/``testB_*``."""
     dz_ms = (C_GEOM / SAMPLE_RATE_HZ) * METRIC_COORD_SCALE
-    eng = harness.use("StandardGridSCRO", dx=dz_ms, target_dim=9)
-    pencil = (PENCIL_TRANSVERSE, PENCIL_TRANSVERSE, n_win)
+    eng = client.engine("StandardGridSCRO", dz_ms, 9)
+    pencil: Pencil = (PENCIL_TRANSVERSE, PENCIL_TRANSVERSE, n_win)
     k_wave = 2.0 * math.pi / (n_win * dz_ms)
     omega = C_GEOM * k_wave
-    z_1d = np.arange(n_win) * dz_ms
+    z_1d = np.arange(n_win, dtype=np.float64) * dz_ms
     h_3d = np.broadcast_to((probe_amplitude * np.sin(k_wave * z_1d))[None, None, :], pencil)
     dt_fwd = np.broadcast_to((-probe_amplitude * omega * np.cos(k_wave * z_1d))[None, None, :], pencil)
     dt_bwd = np.broadcast_to((+probe_amplitude * omega * np.cos(k_wave * z_1d))[None, None, :], pencil)
     dtt_3d = np.broadcast_to((-probe_amplitude * (omega ** 2) * np.sin(k_wave * z_1d))[None, None, :], pencil)
 
-    out: Dict[str, Any] = {"dx_lt_ms": dz_ms, "coord_scale_ms_per_s": METRIC_COORD_SCALE}
+    out: dict[str, Op11Inspection] = {}
     for boundary in ("one_sided", "periodic"):
         g_s, _, _ = _build_tt_4d_metric(h_3d, None, None)
-        rec_s = harness.eval(
-            "OP_11", engine=eng, g=g_s, T=None, dt_g=None, dtt_g=None,
-            dx=dz_ms, boundary=boundary, method="direct",
-        )
+        rec_s = client.op11(eng, g_munu=g_s, dx=dz_ms, boundary=boundary, method="direct")
         out[f"testB_static_{boundary}"] = _inspect_op11_record(rec_s)
 
         for direction, dt_arr in (("forward", dt_fwd), ("backward", dt_bwd)):
             g_t, dt_g, dtt_g = _build_tt_4d_metric(h_3d, dt_arr, dtt_3d)
-            rec_t = harness.eval(
-                "OP_11", engine=eng, g=g_t, T=None, dt_g=dt_g, dtt_g=dtt_g,
-                dx=dz_ms, boundary=boundary, method="direct",
+            rec_t = client.op11(
+                eng, g_munu=g_t, dt_g=dt_g, dtt_g=dtt_g, dx=dz_ms, boundary=boundary, method="direct"
             )
             out[f"testA_{direction}_{boundary}"] = _inspect_op11_record(rec_t)
-
     return out
 
 
-def run_preflight_controls(SCRO: Any, harness: Any, probe_amplitude: float) -> Dict[str, Any]:
-    if SCRO.AbstractSCRO.licence_is_expired():
-        raise SCRO.LicenseError(SCRO.AbstractSCRO.LICENCE_EXPIRED_MESSAGE)
+def run_preflight_controls(client: ScroClient, probe_amplitude: float) -> PreflightReport:
+    client.ensure_licence_valid()
 
     dt_step = 1.0 / SAMPLE_RATE_HZ
     dz_s = C_GEOM * dt_step
     dz_ms = dz_s * METRIC_COORD_SCALE
-    engines = create_scro_engines(harness, dz_s, dz_ms)
+    engines = create_scro_engines(client, dz_s, dz_ms)
 
-    self_check = engines.fd4.run_self_check(verbose=False)
-    if self_check.get("warnings_count", 0) != 0:
-        raise RuntimeError(f"SCRO self-check emitted warnings: {self_check}")
-    if float(self_check.get("max_trace_error", 1.0)) >= 1e-12:
-        raise RuntimeError(f"SCRO self-check trace error too high: {self_check}")
+    self_check = client.self_check(engines.fd4, verbose=False)
+    if self_check.warnings_count != 0:
+        raise RuntimeError(f"SCRO self-check emitted warnings: {self_check.raw}")
+    if self_check.max_trace_error >= 1e-12:
+        raise RuntimeError(f"SCRO self-check trace error too high: {self_check.raw}")
 
-    nan_field = np.zeros((4, 4, 4, 4))
+    nan_field = np.zeros((4, 4, 4, 4), dtype=np.float64)
     nan_field[0, 0, 0, 0] = np.nan
-    nan_rec = harness.eval("OP_07", engine=engines.fd4, div_T=nan_field)
-    if math.isfinite(float(nan_rec.max_abs_residual)):
+    nan_rec = client.op07(engines.fd4, cov_div_T_nu=nan_field)
+    if math.isfinite(nan_rec.max_abs_residual):
         raise AssertionError("SCRO silently zeroed a NaN residual during pre-flight check")
 
     n_win = 64
     k_wave = 2.0 * math.pi / (n_win * dz_s)
-    z_1d = np.arange(n_win) * dz_s
+    z_1d = np.arange(n_win, dtype=np.float64) * dz_s
     phase = k_wave * z_1d
     h_0 = probe_amplitude * np.sin(phase)
     dt_h = probe_amplitude * k_wave * np.cos(phase)
     dtt_h = -probe_amplitude * (k_wave ** 2) * np.sin(phase)
 
-    pencil = (PENCIL_TRANSVERSE, PENCIL_TRANSVERSE, n_win)
+    pencil: Pencil = (PENCIL_TRANSVERSE, PENCIL_TRANSVERSE, n_win)
     h_3d = np.broadcast_to(h_0[None, None, :], pencil)
     dt_h_3d = np.broadcast_to(dt_h[None, None, :], pencil)
     dtt_h_3d = np.broadcast_to(dtt_h[None, None, :], pencil)
 
-    d2_fd6 = harness.d2(h_3d, axis=2, engine=engines.fd6, dx=dz_s)
+    d2_fd6 = client.d2(engines.fd6, h_3d, axis=2, dx=dz_s)
+    zeros_scalar = np.zeros(pencil, dtype=np.float64)
     box_clean = -dtt_h_3d + d2_fd6
-    op09_clean = float(
-        harness.eval("OP_09", engine=engines.fd6, box_phi=box_clean, dV_phi=np.zeros(pencil)).max_abs_residual
-    )
+    op09_clean = client.op09(engines.fd6, box_phi=box_clean, V_prime_phi=zeros_scalar).max_abs_residual
     box_defect = +dtt_h_3d + d2_fd6
-    op09_defect = float(
-        harness.eval("OP_09", engine=engines.fd6, box_phi=box_defect, dV_phi=np.zeros(pencil)).max_abs_residual
-    )
+    op09_defect = client.op09(engines.fd6, box_phi=box_defect, V_prime_phi=zeros_scalar).max_abs_residual
     if op09_defect <= 100.0 * max(op09_clean, 1e-15):
         raise AssertionError(f"OP_09 pre-flight failed: clean={op09_clean}, defect={op09_defect}")
 
-    dt_gam = np.zeros((3, 3) + pencil)
+    dt_gam = np.zeros((3, 3) + pencil, dtype=np.float64)
     dt_gam[0, 0] = dt_h_3d
     dt_gam[1, 1] = -dt_h_3d
     K_good = -0.5 * dt_gam
     K_bad = +0.5 * dt_gam
-    alpha = np.ones(pencil)
+    alpha = np.ones(pencil, dtype=np.float64)
     lie_zero = np.zeros_like(dt_gam)
 
-    op05_clean = float(
-        harness.eval("OP_05", engine=engines.fd4, dt_gamma=dt_gam, lie_gamma=lie_zero, alpha=alpha, K=K_good).max_abs_residual
-    )
-    op05_defect = float(
-        harness.eval("OP_05", engine=engines.fd4, dt_gamma=dt_gam, lie_gamma=lie_zero, alpha=alpha, K=K_bad).max_abs_residual
-    )
+    op05_clean = client.op05(
+        engines.fd4, dt_gamma_ij=dt_gam, lie_beta_gamma_ij=lie_zero, alpha=alpha, K_ij=K_good
+    ).max_abs_residual
+    op05_defect = client.op05(
+        engines.fd4, dt_gamma_ij=dt_gam, lie_beta_gamma_ij=lie_zero, alpha=alpha, K_ij=K_bad
+    ).max_abs_residual
     if op05_clean > 1e-14 or op05_defect <= 1e-6:
         raise AssertionError(f"OP_05 pre-flight failed: clean={op05_clean}, defect={op05_defect}")
 
-    op11_ab = run_op11_analytic_test_ab(harness, probe_amplitude, n_win=64)
-    for k in ("testA_forward_one_sided", "testA_backward_one_sided", "testA_forward_periodic", "testA_backward_periodic"):
+    op11_ab = run_op11_analytic_test_ab(client, probe_amplitude, n_win=64)
+    for k in _PREFLIGHT_OP11_KEYS:
         if not op11_ab[k]["gates_ok"]:
             raise AssertionError(f"OP_11 pre-flight {k} failed: {op11_ab[k]['failed_gates']}")
 
+    ab_json: JsonObject = {"dx_lt_ms": dz_ms, "coord_scale_ms_per_s": METRIC_COORD_SCALE}
+    ab_json.update({k: jsonable(v) for k, v in op11_ab.items()})
     return {
         "licence_expired": False,
-        "self_check": self_check,
+        "self_check": self_check.raw,
         "nan_propagation_verified": True,
         "op09_travelling_wave_residual": op09_clean,
         "op09_sign_defect_residual": op09_defect,
         "op05_clean_residual": op05_clean,
         "op05_sign_defect_residual": op05_defect,
-        "op11_analytic_ms_test_ab": op11_ab,
+        "op11_analytic_ms_test_ab": ab_json,
     }
 
 
@@ -911,21 +1089,21 @@ def run_preflight_controls(SCRO: Any, harness: Any, probe_amplitude: float) -> D
 # Stage 4: Window Evaluation & Streaming (DATA==1 Row Groups Only)
 # ==================================================================================================
 
-def _fd4_time_derivs(padded_slice: np.ndarray, dt_s: float) -> Tuple[np.ndarray, np.ndarray]:
+def _fd4_time_derivs(padded_slice: F64Array, dt_s: float) -> tuple[F64Array, F64Array]:
     f = padded_slice
     d1 = (-f[4:] + 8.0 * f[3:-1] - 8.0 * f[1:-3] + f[:-4]) / (12.0 * dt_s)
     d2 = (-f[4:] + 16.0 * f[3:-1] - 30.0 * f[2:-2] + 16.0 * f[1:-3] - f[:-4]) / (12.0 * dt_s * dt_s)
     return d1, d2
 
 
-def _fd6_time_deriv1(padded_slice6: np.ndarray, dt_s: float) -> np.ndarray:
+def _fd6_time_deriv1(padded_slice6: F64Array, dt_s: float) -> F64Array:
     f = padded_slice6
     return (
         45.0 * (f[4:-2] - f[2:-4]) - 9.0 * (f[5:-1] - f[1:-5]) + (f[6:] - f[:-6])
     ) / (60.0 * dt_s)
 
 
-def derivative_relation_report(dt_h: np.ndarray, dz_h: np.ndarray, c: float) -> Dict[str, float]:
+def derivative_relation_report(dt_h: F64Array, dz_h: F64Array, c: float) -> DerivativeRelation:
     scale = max(
         float(np.max(np.abs(dt_h))),
         float(abs(c) * np.max(np.abs(dz_h))),
@@ -942,12 +1120,16 @@ def derivative_relation_report(dt_h: np.ndarray, dz_h: np.ndarray, c: float) -> 
     }
 
 
+def _broadcast(vec: F64Array, pencil: Pencil, *, copy: bool) -> F64Array:
+    view = np.broadcast_to(vec[None, None, :], pencil)
+    return view.copy() if copy else view
+
+
 def evaluate_strain_window(
-    SCRO: Any,
-    harness: Any,
-    engines: SCROEngines,
+    client: ScroClient,
+    engines: ScroEngines,
     scratch: WindowScratch,
-    padded6: np.ndarray,
+    padded6: F64Array,
     *,
     detector: str,
     span_id: str,
@@ -960,10 +1142,10 @@ def evaluate_strain_window(
     include_op11: bool,
     include_op19: bool,
     compare_bures: bool,
-    prev_op05_token: Optional[str],
-    timings: Optional[TimingAccumulator] = None,
+    prev_op05_token: str | None,
+    timings: TimingAccumulator | None = None,
     use_reusable_scratch: bool = True,
-) -> Tuple[Dict[str, Any], Optional[str]]:
+) -> tuple[WindowRecord, str | None]:
     n_win = len(padded6) - 6
     if n_win != scratch.n_win:
         raise ValueError(f"Window length {n_win} != scratch {scratch.n_win}")
@@ -978,35 +1160,29 @@ def evaluate_strain_window(
     dt_h_fd6 = _fd6_time_deriv1(padded6, dt_step)
 
     pencil = scratch.pencil
-    h_3d = np.broadcast_to(h_1d[None, None, :], pencil)
-    dt_h_fd4_3d = np.broadcast_to(dt_h_fd4[None, None, :], pencil)
-    dt_h_fd6_3d = np.broadcast_to(dt_h_fd6[None, None, :], pencil)
-    dtt_h_fd4_3d = np.broadcast_to(dtt_h_fd4[None, None, :], pencil)
-    if not use_reusable_scratch:
-        h_3d = h_3d.copy()
-        dt_h_fd4_3d = dt_h_fd4_3d.copy()
-        dt_h_fd6_3d = dt_h_fd6_3d.copy()
-        dtt_h_fd4_3d = dtt_h_fd4_3d.copy()
+    copy = not use_reusable_scratch
+    h_3d = _broadcast(h_1d, pencil, copy=copy)
+    dt_h_fd4_3d = _broadcast(dt_h_fd4, pencil, copy=copy)
+    dt_h_fd6_3d = _broadcast(dt_h_fd6, pencil, copy=copy)
+    dtt_h_fd4_3d = _broadcast(dtt_h_fd4, pencil, copy=copy)
 
     t0 = time.perf_counter()
-    d1_fd4 = harness.d1(h_3d, axis=2, engine=engines.fd4, dx=dz_s)
-    d2_fd4 = harness.d2(h_3d, axis=2, engine=engines.fd4, dx=dz_s)
+    d1_fd4 = client.d1(engines.fd4, h_3d, axis=2, dx=dz_s)
+    d2_fd4 = client.d2(engines.fd4, h_3d, axis=2, dx=dz_s)
     if timings:
         timings.record("op_fd4_d1_d2", time.perf_counter() - t0)
 
     t0 = time.perf_counter()
-    d1_fd6 = harness.d1(h_3d, axis=2, engine=engines.fd6, dx=dz_s)
-    d2_fd6 = harness.d2(h_3d, axis=2, engine=engines.fd6, dx=dz_s)
+    d1_fd6 = client.d1(engines.fd6, h_3d, axis=2, dx=dz_s)
+    d2_fd6 = client.d2(engines.fd6, h_3d, axis=2, dx=dz_s)
     if timings:
         timings.record("op_fd6_d1_d2", time.perf_counter() - t0)
 
     t0 = time.perf_counter()
     h_taper_1d = h_1d * scratch.taper_1d
-    h_taper_3d = np.broadcast_to(h_taper_1d[None, None, :], pencil)
-    if not use_reusable_scratch:
-        h_taper_3d = h_taper_3d.copy()
-    d1_tap_fd6 = harness.d1(h_taper_3d, axis=2, engine=engines.fd6, dx=dz_s)
-    d1_tap_fft = harness.d1(h_taper_3d, axis=2, engine=engines.fft, dx=dz_s)
+    h_taper_3d = _broadcast(h_taper_1d, pencil, copy=copy)
+    d1_tap_fd6 = client.d1(engines.fd6, h_taper_3d, axis=2, dx=dz_s)
+    d1_tap_fft = client.d1(engines.fft, h_taper_3d, axis=2, dx=dz_s)
     if timings:
         timings.record("op_fft_tapered_d1", time.perf_counter() - t0)
 
@@ -1023,7 +1199,7 @@ def evaluate_strain_window(
 
     t0 = time.perf_counter()
     box_res_3d = -dtt_h_fd4_3d + d2_fd6
-    rec_op09 = harness.eval("OP_09", engine=engines.fd6, box_phi=box_res_3d, dV_phi=scratch.zero_scalar)
+    rec_op09 = client.op09(engines.fd6, box_phi=box_res_3d, V_prime_phi=scratch.zero_scalar)
     if timings:
         timings.record("op_09", time.perf_counter() - t0)
 
@@ -1047,29 +1223,26 @@ def evaluate_strain_window(
     K_cross[0, 0] = -0.5 * dt_h_fd6_3d
     K_cross[1, 1] = 0.5 * dt_h_fd6_3d
 
-    rec_op05_same = harness.eval(
-        "OP_05", engine=engines.fd4, dt_gamma=dt_gam,
-        lie_gamma=scratch.zero_tensor3, alpha=scratch.one_scalar, K=K_same,
+    rec_op05_same = client.op05(
+        engines.fd4, dt_gamma_ij=dt_gam, lie_beta_gamma_ij=scratch.zero_tensor3,
+        alpha=scratch.one_scalar, K_ij=K_same,
     )
-    rec_op05_cross = harness.eval(
-        "OP_05", engine=engines.fd4, dt_gamma=dt_gam,
-        lie_gamma=scratch.zero_tensor3, alpha=scratch.one_scalar, K=K_cross,
+    rec_op05_cross = client.op05(
+        engines.fd4, dt_gamma_ij=dt_gam, lie_beta_gamma_ij=scratch.zero_tensor3,
+        alpha=scratch.one_scalar, K_ij=K_cross,
     )
     if timings:
         timings.record("op_05_pair", time.perf_counter() - t0)
 
-    op05_token = str(rec_op05_cross.latent_operator_token)
-    bures_from_prev: Optional[float] = None
-    fidelity_from_prev: Optional[float] = None
+    op05_token = rec_op05_cross.latent_operator_token
+    bures_from_prev: float | None = None
+    fidelity_from_prev: float | None = None
     if compare_bures and prev_op05_token is not None:
         t0 = time.perf_counter()
-        try:
-            cmp_res = engines.fd4.compare_latent_states(prev_op05_token, op05_token)
-            bures_from_prev = float(cmp_res["bures_distance"])
-            fidelity_from_prev = float(cmp_res["uhlmann_fidelity"])
-        except KeyError:
-            bures_from_prev = None
-            fidelity_from_prev = None
+        cmp_res = client.compare_latent(engines.fd4, prev_op05_token, op05_token)
+        if cmp_res is not None:
+            bures_from_prev = cmp_res.bures_distance
+            fidelity_from_prev = cmp_res.uhlmann_fidelity
         if timings:
             timings.record("op_latent_bures", time.perf_counter() - t0)
 
@@ -1078,7 +1251,7 @@ def evaluate_strain_window(
     underflow_risk_unscaled = peak_abs < 1e-15
     scale_lambda = (probe_amplitude / peak_abs) if peak_abs > 0.0 else 1.0
 
-    op11_payload: Dict[str, Any] = {}
+    op11_payload: Op11Payload = {}
     if run_tier2 and include_op11:
         t0 = time.perf_counter()
         inv_s = 1.0 / METRIC_COORD_SCALE
@@ -1091,24 +1264,23 @@ def evaluate_strain_window(
             dt_out=scratch.dt_g4 if use_reusable_scratch else None,
             dtt_out=scratch.dtt_g4 if use_reusable_scratch else None,
         )
-        rec_op11_trav = harness.eval(
-            "OP_11", engine=engines.fd4_metric, g=g4_t, T=None,
-            dt_g=dt_g4, dtt_g=dtt_g4, dx=dz_ms, boundary="one_sided", method="direct",
+        rec_op11_trav = client.op11(
+            engines.fd4_metric, g_munu=g4_t, dt_g=dt_g4, dtt_g=dtt_g4,
+            dx=dz_ms, boundary="one_sided", method="direct",
         )
         g4_s, _, _ = _build_tt_4d_metric(
             scale_lambda * h_3d, None, None,
             g_out=scratch.g4_stat if use_reusable_scratch else None,
         )
-        rec_op11_stat = harness.eval(
-            "OP_11", engine=engines.fd4_metric, g=g4_s, T=None,
-            dt_g=None, dtt_g=None, dx=dz_ms, boundary="one_sided", method="direct",
+        rec_op11_stat = client.op11(
+            engines.fd4_metric, g_munu=g4_s, dx=dz_ms, boundary="one_sided", method="direct",
         )
         if timings:
             timings.record("op_11_pair", time.perf_counter() - t0)
 
         s2 = METRIC_COORD_SCALE ** 2
-        trav_max_ms = float(rec_op11_trav.max_abs_residual)
-        stat_max_ms = float(rec_op11_stat.max_abs_residual)
+        trav_max_ms = rec_op11_trav.max_abs_residual
+        stat_max_ms = rec_op11_stat.max_abs_residual
         trav_max_s = trav_max_ms * s2
         stat_max_s = stat_max_ms * s2
         trav_info = _inspect_op11_record(rec_op11_trav)
@@ -1139,7 +1311,7 @@ def evaluate_strain_window(
             "static_metadata": stat_info["metadata"],
         }
 
-    op19_payload: Dict[str, Any] = {}
+    op19_payload: dict[str, Op19Payload] = {}
     if run_tier2 and include_op19:
         t0 = time.perf_counter()
         k_scale = scale_lambda / METRIC_COORD_SCALE
@@ -1155,22 +1327,15 @@ def evaluate_strain_window(
         gamma3[1, 1] = 1.0 - scale_lambda * h_3d
         gamma3[2, 2] = 1.0
 
-        # Call OP_19 per sector so SCROHarness._note records finite_ok & status cleanly
+        # One call per sector so the ledger records finite_ok & status cleanly
         for sector_name in ("ADM_31", "Z4"):
-            r = harness.op(
-                "swi_op_19_unified_system",
-                engine=engines.fd4_metric,
-                sectors=sector_name,
-                gamma_ij=gamma3,
-                K_ij=K3,
-                scheme="StandardGridSCRO",
-                coord_mode="cartesian",
-                boundary="one_sided",
-                dx=dz_ms,
+            r = client.op19(
+                engines.fd4_metric, sector=sector_name, gamma_ij=gamma3, K_ij=K3,
+                coord_mode="cartesian", boundary="one_sided", dx=dz_ms,
             )
             op19_payload[r.sector] = {
                 "status": r.status,
-                "max_abs_residual": float(r.max_abs_residual),
+                "max_abs_residual": r.max_abs_residual,
                 "residuals": dict(r.residuals),
             }
         if timings:
@@ -1179,7 +1344,7 @@ def evaluate_strain_window(
     if timings:
         timings.record("window_total", time.perf_counter() - t_win_start)
 
-    record = {
+    record: WindowRecord = {
         "detector": detector,
         "span_id": span_id,
         "gps_sec": gps_sec,
@@ -1199,9 +1364,9 @@ def evaluate_strain_window(
             "fd6_vs_fft_tapered_d1_rel": fd6_fft_d1_rel,
         },
         "derivative_relation": deriv_rel,
-        "op09_wave_residual_max_abs": float(rec_op09.max_abs_residual),
-        "op05_same_scheme_residual_max_abs": float(rec_op05_same.max_abs_residual),
-        "op05_cross_scheme_residual_max_abs": float(rec_op05_cross.max_abs_residual),
+        "op09_wave_residual_max_abs": rec_op09.max_abs_residual,
+        "op05_same_scheme_residual_max_abs": rec_op05_same.max_abs_residual,
+        "op05_cross_scheme_residual_max_abs": rec_op05_cross.max_abs_residual,
         "op05_latent_bures_from_prev": bures_from_prev,
         "op05_latent_fidelity_from_prev": fidelity_from_prev,
         "op11": op11_payload,
@@ -1210,29 +1375,29 @@ def evaluate_strain_window(
     return record, op05_token
 
 
-def _probe_nan_propagation(harness: Any, eng: Any, strain_1s: np.ndarray) -> bool:
+def _probe_nan_propagation(client: ScroClient, eng: EngineHandle, strain_1s: F64Array) -> bool:
     sub = np.asarray(strain_1s[:64], dtype=np.float64).copy()
     if sub.size != 64:
         return False
     sub[32] = np.nan
     pencil = np.broadcast_to(sub[None, None, :], (4, 4, 64))
-    rec = harness.eval("OP_09", engine=eng, box_phi=pencil, dV_phi=np.zeros((4, 4, 64)))
-    return not math.isfinite(float(rec.max_abs_residual))
+    rec = client.op09(eng, box_phi=pencil, V_prime_phi=np.zeros((4, 4, 64), dtype=np.float64))
+    return not math.isfinite(rec.max_abs_residual)
 
 
-def _window_offsets(window_samples: int, windows_per_second: int) -> List[int]:
+def _window_offsets(window_samples: int, windows_per_second: int) -> list[int]:
     available = SAMPLE_RATE_HZ - window_samples - 6
     if available < 0:
         raise ValueError(f"window_samples={window_samples} exceeds usable 1s buffer")
     if windows_per_second == 1:
         return [3]
-    return (3 + np.linspace(0, available, windows_per_second, dtype=np.int64)).tolist()
+    return [int(v) for v in (3 + np.linspace(0, available, windows_per_second, dtype=np.int64)).tolist()]
 
 
-def _prioritize_and_interleave_spans(spans: Sequence[SpanDescriptor]) -> List[SpanDescriptor]:
+def _prioritize_and_interleave_spans(spans: Sequence[SpanDescriptor]) -> list[SpanDescriptor]:
     complete = [s for s in spans if s.is_complete]
-    event_spans: List[SpanDescriptor] = []
-    other_by_det: Dict[str, List[SpanDescriptor]] = defaultdict(list)
+    event_spans: list[SpanDescriptor] = []
+    other_by_det: dict[str, list[SpanDescriptor]] = defaultdict(list)
 
     for s in complete:
         if any(s.gps_start <= t < s.gps_stop for t in O1_KNOWN_EVENTS.values()):
@@ -1240,7 +1405,7 @@ def _prioritize_and_interleave_spans(spans: Sequence[SpanDescriptor]) -> List[Sp
         else:
             other_by_det[s.detector].append(s)
 
-    ordered: List[SpanDescriptor] = list(event_spans)
+    ordered: list[SpanDescriptor] = list(event_spans)
     h1 = other_by_det.get("H1", [])
     l1 = other_by_det.get("L1", [])
     for i in range(max(len(h1), len(l1))):
@@ -1251,35 +1416,40 @@ def _prioritize_and_interleave_spans(spans: Sequence[SpanDescriptor]) -> List[Sp
     return ordered
 
 
-def stream_budgeted_corpus(
-    SCRO: Any,
-    harness: Any,
-    engines: SCROEngines,
-    scratch: WindowScratch,
-    hf_fs: Any,
-    spans: Sequence[SpanDescriptor],
-    packed_masks: Dict[str, np.ndarray],
-    *,
-    mask_bytes_used: int,
-    max_bytes_budget: Optional[int],
-    second_stride: int,
-    window_samples: int,
-    windows_per_second: int,
-    max_row_groups_per_span: int,
-    tier2_stride: int,
-    bures_stride: int,
-    checkpoint_fh: Any,
-    probe_amplitude: float,
-    include_op11: bool,
-    include_op19: bool,
-    timings: TimingAccumulator,
-) -> Tuple[Dict[str, Any], int]:
-    ordered_spans = _prioritize_and_interleave_spans(spans)
-    offsets = _window_offsets(window_samples, windows_per_second)
+@dataclass(frozen=True)
+class StreamConfig:
+    mask_bytes_used: int
+    max_bytes_budget: int | None
+    second_stride: int
+    window_samples: int
+    windows_per_second: int
+    max_row_groups_per_span: int
+    tier2_stride: int
+    bures_stride: int
+    probe_amplitude: float
+    include_op11: bool
+    include_op19: bool
 
-    bytes_used = mask_bytes_used
+
+def stream_budgeted_corpus(
+    client: ScroClient,
+    engines: ScroEngines,
+    scratch: WindowScratch,
+    hf_fs: HfFileSystemLike,
+    spans: Sequence[SpanDescriptor],
+    packed_masks: Mapping[str, MaskArray],
+    cfg: StreamConfig,
+    *,
+    checkpoint_fh: TextIO,
+    timings: TimingAccumulator,
+) -> tuple[dict[str, SpanStreamStat], int]:
+    ordered_spans = _prioritize_and_interleave_spans(spans)
+    offsets = _window_offsets(cfg.window_samples, cfg.windows_per_second)
+    max_bytes_budget = cfg.max_bytes_budget
+
+    bytes_used = cfg.mask_bytes_used
     nan_probe_done = False
-    span_reports: Dict[str, Any] = {}
+    span_reports: dict[str, SpanStreamStat] = {}
     global_win_idx = 0
 
     for idx, span in enumerate(ordered_spans, start=1):
@@ -1304,11 +1474,11 @@ def stream_budgeted_corpus(
                 continue
 
             rg_rows = [pf.metadata.row_group(i).num_rows for i in range(n_rgs)]
-            rg_starts = np.cumsum([0] + rg_rows[:-1]).tolist()
+            rg_starts = list(itertools.accumulate([0] + rg_rows[:-1]))
             rg_comp_bytes = [_compressed_rg_bytes(pf, i) for i in range(n_rgs)]
 
             # Filter to row groups that overlap at least one DATA==1 second
-            data_rgs: List[int] = []
+            data_rgs: list[int] = []
             for rg_i in range(n_rgs):
                 r0 = rg_starts[rg_i]
                 r1 = r0 + rg_rows[rg_i]
@@ -1320,7 +1490,7 @@ def stream_budgeted_corpus(
             if not data_rgs:
                 continue
 
-            selected_rgs: List[int] = []
+            selected_rgs: list[int] = []
             for ev_t in O1_KNOWN_EVENTS.values():
                 if span.gps_start <= ev_t < span.gps_stop:
                     target_row = (ev_t - span.gps_start) * SAMPLE_RATE_HZ
@@ -1329,16 +1499,16 @@ def stream_budgeted_corpus(
                         if rg_i not in selected_rgs:
                             selected_rgs.append(rg_i)
 
-            if len(selected_rgs) < max_row_groups_per_span:
-                step = max(1, len(data_rgs) // max_row_groups_per_span)
+            if len(selected_rgs) < cfg.max_row_groups_per_span:
+                step = max(1, len(data_rgs) // cfg.max_row_groups_per_span)
                 for rg_i in data_rgs[::step]:
                     if rg_i not in selected_rgs:
                         selected_rgs.append(rg_i)
-                    if len(selected_rgs) >= max_row_groups_per_span:
+                    if len(selected_rgs) >= cfg.max_row_groups_per_span:
                         break
             selected_rgs.sort()
 
-            span_stat: Dict[str, Any] = {
+            span_stat: SpanStreamStat = {
                 "span_id": span.span_id,
                 "detector": span.detector,
                 "timestream_verified": ok_meta,
@@ -1358,7 +1528,7 @@ def stream_budgeted_corpus(
                 "nan_propagation_observed": False,
             }
 
-            prev_op05_token: Optional[str] = None
+            prev_op05_token: str | None = None
 
             for rg_i in selected_rgs:
                 rg_bytes = rg_comp_bytes[rg_i]
@@ -1367,7 +1537,9 @@ def stream_budgeted_corpus(
 
                 t_io = time.perf_counter()
                 table = pf.read_row_group(rg_i, columns=["Strain"])
-                arr = table.column("Strain").to_numpy(zero_copy_only=False).astype(np.float64, copy=False)
+                arr: F64Array = np.asarray(
+                    table.column("Strain").to_numpy(zero_copy_only=False), dtype=np.float64
+                )
                 timings.record("parquet_read_rg", time.perf_counter() - t_io)
 
                 bytes_used += rg_bytes
@@ -1402,34 +1574,33 @@ def stream_budgeted_corpus(
                         span_stat["nonfinite_during_data_bit_seconds"] += 1
                     if n_nonfin > 0 and not nan_probe_done:
                         span_stat["nan_propagation_observed"] = _probe_nan_propagation(
-                            harness, engines.fd4, s_slice
+                            client, engines.fd4, s_slice
                         )
                         nan_probe_done = True
 
                     gps_sec = span.gps_start + sec_idx
                     is_event_sec = any(abs(gps_sec - ev_t) <= 2 for ev_t in O1_KNOWN_EVENTS.values())
-                    if not ((sec_idx % second_stride == 0) or is_event_sec):
+                    if not ((sec_idx % cfg.second_stride == 0) or is_event_sec):
                         continue
                     if n_nonfin > 0:
                         continue
 
                     cat = classify_second(dq_val, inj_val)
                     for off in offsets:
-                        padded6 = s_slice[off - 3 : off + window_samples + 3]
+                        padded6 = s_slice[off - 3 : off + cfg.window_samples + 3]
 
                         run_t2 = (
-                            (include_op11 or include_op19)
+                            (cfg.include_op11 or cfg.include_op19)
                             and (
                                 is_event_sec
                                 or cat in ("HAS_HW_INJECTION", "DQ_FAILED")
-                                or (tier2_stride > 0 and (global_win_idx % tier2_stride == 0))
+                                or (cfg.tier2_stride > 0 and (global_win_idx % cfg.tier2_stride == 0))
                             )
                         )
-                        do_bures = bures_stride > 0 and (global_win_idx % bures_stride == 0)
+                        do_bures = cfg.bures_stride > 0 and (global_win_idx % cfg.bures_stride == 0)
 
                         rec, prev_op05_token = evaluate_strain_window(
-                            SCRO,
-                            harness,
+                            client,
                             engines,
                             scratch,
                             padded6,
@@ -1439,15 +1610,15 @@ def stream_budgeted_corpus(
                             sample_offset=off,
                             dq_val=dq_val,
                             inj_val=inj_val,
-                            probe_amplitude=probe_amplitude,
+                            probe_amplitude=cfg.probe_amplitude,
                             run_tier2=run_t2,
-                            include_op11=include_op11,
-                            include_op19=include_op19,
+                            include_op11=cfg.include_op11,
+                            include_op19=cfg.include_op19,
                             compare_bures=do_bures,
                             prev_op05_token=prev_op05_token,
                             timings=timings,
                         )
-                        checkpoint_fh.write(json.dumps(jsonable(rec), allow_nan=False) + "\n")
+                        checkpoint_fh.write(dumps_line(rec) + "\n")
                         span_stat["windows_evaluated"] += 1
                         if run_t2:
                             span_stat["tier2_windows_evaluated"] += 1
@@ -1469,10 +1640,34 @@ def stream_budgeted_corpus(
     return span_reports, bytes_used
 
 
-def aggregate_window_checkpoint(checkpoint_path: Path, reservoir_size: int = 8192) -> Dict[str, Any]:
-    by_cat: Dict[str, Dict[str, StreamingStat]] = defaultdict(
-        lambda: defaultdict(lambda: StreamingStat(reservoir_size=reservoir_size))
-    )
+# ==================================================================================================
+# Aggregation of the JSONL checkpoint
+# ==================================================================================================
+
+def _read_row(line: str) -> JsonObject:
+    parsed: object = json.loads(line)
+    if not isinstance(parsed, dict):
+        raise ValueError(f"checkpoint line is not a JSON object: {line[:80]!r}")
+    return jsonable_object(parsed)
+
+
+def aggregate_window_checkpoint(checkpoint_path: Path, reservoir_size: int = 8192) -> WindowAggregate:
+    if not checkpoint_path.exists():
+        return {"total_windows": 0, "by_category": {}}
+
+    by_cat: dict[str, dict[str, StreamingStat]] = defaultdict(dict)
+
+    def add(bucket: dict[str, StreamingStat], key: str, value: object) -> None:
+        # Non-finite values are serialised as null; they are skipped rather than crashing.
+        v = as_float(value)
+        if v is None:
+            return
+        st = bucket.get(key)
+        if st is None:
+            st = StreamingStat(reservoir_size=reservoir_size)
+            bucket[key] = st
+        st.add(v)
+
     total_windows = 0
     tier2_windows = 0
     underflow_count = 0
@@ -1481,54 +1676,39 @@ def aggregate_window_checkpoint(checkpoint_path: Path, reservoir_size: int = 819
     trav_failed_gate_counts: Counter[str] = Counter()
     stat_failed_gate_counts: Counter[str] = Counter()
 
-    if not checkpoint_path.exists():
-        return {"total_windows": 0, "by_category": {}}
-
-    with open(checkpoint_path, "r", encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
+    with open(checkpoint_path, encoding="utf-8") as fh:
+        for raw_line in fh:
+            line = raw_line.strip()
             if not line:
                 continue
-            row = json.loads(line)
+            row = _read_row(line)
             total_windows += 1
             if row.get("tier2_evaluated"):
                 tier2_windows += 1
-            cat = row.get("category", "UNKNOWN")
+            cat = as_str(row.get("category")) or "UNKNOWN"
             if row.get("underflow_risk_unscaled_float64"):
                 underflow_count += 1
 
             bucket = by_cat[cat]
-            bucket["strain_rms"].add(float(row["strain_rms"]))
-            bucket["fd4_vs_fd6_d1_rel"].add(float(row["stencil_dispersion"]["fd4_vs_fd6_d1_rel"]))
-            bucket["fd4_vs_fd6_d2_rel"].add(float(row["stencil_dispersion"]["fd4_vs_fd6_d2_rel"]))
-            bucket["fd6_vs_fft_tapered_d1_rel"].add(
-                float(row["stencil_dispersion"]["fd6_vs_fft_tapered_d1_rel"])
-            )
-            bucket["op09_wave_residual_max_abs"].add(float(row["op09_wave_residual_max_abs"]))
-            bucket["op05_same_scheme_residual_max_abs"].add(
-                float(row["op05_same_scheme_residual_max_abs"])
-            )
-            bucket["op05_cross_scheme_residual_max_abs"].add(
-                float(row["op05_cross_scheme_residual_max_abs"])
-            )
-            if row.get("op05_latent_bures_from_prev") is not None:
-                bucket["op05_latent_bures_from_prev"].add(float(row["op05_latent_bures_from_prev"]))
+            sd = as_mapping(row.get("stencil_dispersion"))
+            add(bucket, "strain_rms", row.get("strain_rms"))
+            add(bucket, "fd4_vs_fd6_d1_rel", sd.get("fd4_vs_fd6_d1_rel"))
+            add(bucket, "fd4_vs_fd6_d2_rel", sd.get("fd4_vs_fd6_d2_rel"))
+            add(bucket, "fd6_vs_fft_tapered_d1_rel", sd.get("fd6_vs_fft_tapered_d1_rel"))
+            add(bucket, "op09_wave_residual_max_abs", row.get("op09_wave_residual_max_abs"))
+            add(bucket, "op05_same_scheme_residual_max_abs", row.get("op05_same_scheme_residual_max_abs"))
+            add(bucket, "op05_cross_scheme_residual_max_abs", row.get("op05_cross_scheme_residual_max_abs"))
+            add(bucket, "op05_latent_bures_from_prev", row.get("op05_latent_bures_from_prev"))
 
-            op11 = row.get("op11") or {}
+            op11 = as_mapping(row.get("op11"))
             if op11:
-                if op11.get("travelling_max_abs") is not None:
-                    bucket["op11_travelling_max_abs"].add(float(op11["travelling_max_abs"]))
-                if op11.get("cancellation_ratio_stat_over_trav") is not None:
-                    bucket["op11_cancellation_ratio"].add(
-                        float(op11["cancellation_ratio_stat_over_trav"])
-                    )
-                tv = str(op11.get("travelling_verdict") or "NOT_EVALUATED")
-                sv = str(op11.get("static_verdict") or "NOT_EVALUATED")
-                trav_verdicts[tv] += 1
-                stat_verdicts[sv] += 1
-                for gname in op11.get("travelling_failed_gates", {}):
+                add(bucket, "op11_travelling_max_abs", op11.get("travelling_max_abs"))
+                add(bucket, "op11_cancellation_ratio", op11.get("cancellation_ratio_stat_over_trav"))
+                trav_verdicts[as_str(op11.get("travelling_verdict")) or "NOT_EVALUATED"] += 1
+                stat_verdicts[as_str(op11.get("static_verdict")) or "NOT_EVALUATED"] += 1
+                for gname in as_mapping(op11.get("travelling_failed_gates")):
                     trav_failed_gate_counts[gname] += 1
-                for gname in op11.get("static_failed_gates", {}):
+                for gname in as_mapping(op11.get("static_failed_gates")):
                     stat_failed_gate_counts[gname] += 1
 
     return {
@@ -1545,112 +1725,33 @@ def aggregate_window_checkpoint(checkpoint_path: Path, reservoir_size: int = 819
     }
 
 
-def run_synthetic_dry_run(SCRO: Any, harness: Any, args: argparse.Namespace) -> int:
-    print("[dry-run] Running SCRO pre-flight controls (incl. OP_11 Test A/B in lt-ms)...", flush=True)
-    preflight = run_preflight_controls(SCRO, harness, args.probe_amplitude)
-    print(
-        f"[dry-run] Pre-flight PASS: OP_05 clean={preflight['op05_clean_residual']:.2e}, "
-        f"defect={preflight['op05_sign_defect_residual']:.2e}"
-    )
+# ==================================================================================================
+# CLI
+# ==================================================================================================
 
-    out_dir = Path(args.output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    rng = np.random.default_rng(2026)
-    n_win = args.window_samples
-    dz_s = C_GEOM / SAMPLE_RATE_HZ
-    dz_ms = dz_s * METRIC_COORD_SCALE
-    engines = create_scro_engines(harness, dz_s, dz_ms)
-    scratch = WindowScratch.create(n_win)
-    timings = TimingAccumulator()
-
-    t_arr = np.arange(n_win + 6) / SAMPLE_RATE_HZ
-    h_gw = 1e-21 * np.sin(2.0 * math.pi * 150.0 * t_arr)
-
-    rec_gw, tok_a = evaluate_strain_window(
-        SCRO, harness, engines, scratch, h_gw,
-        detector="H1", span_id="SYNTH-H1", gps_sec=1126259462, sample_offset=3,
-        dq_val=DQ_CBC_ALL_MASK, inj_val=INJ_ALL_ABSENT_MASK,
-        probe_amplitude=args.probe_amplitude, run_tier2=True,
-        include_op11=args.include_op11, include_op19=args.include_op19,
-        compare_bures=False, prev_op05_token=None, timings=timings,
-        use_reusable_scratch=True,
-    )
-    rec_gw_fresh, _ = evaluate_strain_window(
-        SCRO, harness, create_scro_engines(harness, dz_s, dz_ms), scratch, h_gw,
-        detector="H1", span_id="SYNTH-H1", gps_sec=1126259462, sample_offset=3,
-        dq_val=DQ_CBC_ALL_MASK, inj_val=INJ_ALL_ABSENT_MASK,
-        probe_amplitude=args.probe_amplitude, run_tier2=True,
-        include_op11=args.include_op11, include_op19=args.include_op19,
-        compare_bures=False, prev_op05_token=None,
-        use_reusable_scratch=False,
-    )
-    assert rec_gw["op05_same_scheme_residual_max_abs"] == rec_gw_fresh["op05_same_scheme_residual_max_abs"]
-    assert rec_gw["op05_cross_scheme_residual_max_abs"] == rec_gw_fresh["op05_cross_scheme_residual_max_abs"]
-    assert rec_gw["op09_wave_residual_max_abs"] == rec_gw_fresh["op09_wave_residual_max_abs"]
-    if args.include_op11:
-        assert rec_gw["op11"]["travelling_max_abs"] == rec_gw_fresh["op11"]["travelling_max_abs"]
-        assert rec_gw["op11"]["static_max_abs"] == rec_gw_fresh["op11"]["static_max_abs"]
-
-    h_glitch = 1e-18 * rng.standard_normal(n_win + 6)
-    rec_gl, _ = evaluate_strain_window(
-        SCRO, harness, engines, scratch, h_glitch,
-        detector="H1", span_id="SYNTH-H1", gps_sec=1126259463, sample_offset=3,
-        dq_val=DQ_DATA_BIT, inj_val=INJ_ALL_ABSENT_MASK,
-        probe_amplitude=args.probe_amplitude, run_tier2=True,
-        include_op11=args.include_op11, include_op19=args.include_op19,
-        compare_bures=True, prev_op05_token=tok_a, timings=timings,
-        use_reusable_scratch=True,
-    )
-
-    d1_gw = rec_gw["stencil_dispersion"]["fd4_vs_fd6_d1_rel"]
-    d1_gl = rec_gl["stencil_dispersion"]["fd4_vs_fd6_d1_rel"]
-    fft_gw = rec_gw["stencil_dispersion"]["fd6_vs_fft_tapered_d1_rel"]
-    fft_gl = rec_gl["stencil_dispersion"]["fd6_vs_fft_tapered_d1_rel"]
-    print(f"[dry-run] FD4 vs FD6 d1 rel: wave={d1_gw:.3e}, glitch={d1_gl:.3e}")
-    print(f"[dry-run] FD6 vs FFT d1 rel (Hann-tapered): wave={fft_gw:.3e}, glitch={fft_gl:.3e}")
-    print(f"[dry-run] OP_05 same-scheme={rec_gw['op05_same_scheme_residual_max_abs']:.3e}, "
-          f"cross-scheme={rec_gw['op05_cross_scheme_residual_max_abs']:.3e}")
-
-    nan_prop_ok = _probe_nan_propagation(harness, engines.fd4, np.zeros(128))
-
-    dry_run_path = out_dir / "scro_o1_dry_run.json"
-    write_json(
-        dry_run_path,
-        {
-            "preflight": preflight,
-            "nan_propagation_observed": nan_prop_ok,
-            "synthetic_gw_window_testC": rec_gw,
-            "synthetic_glitch_window_testC": rec_gl,
-            "timings": timings.summary(),
-            "peak_rss_mb": peak_rss_mb(),
-            "requirements": harness.requirements_summary(),
-        },
-    )
-
-    assert d1_gl > 10.0 * d1_gw, f"Expected glitch d1 dispersion {d1_gl} >> wave {d1_gw}"
-    assert rec_gw["underflow_risk_unscaled_float64"] is True
-    assert nan_prop_ok is True
-
-    if args.include_op11:
-        op11 = rec_gw["op11"]
-        print("\n[dry-run] OP_11 Test C (lt-ms coordinate scale) diagnostic")
-        print(f"  [OP11] Travelling status       : {op11['travelling_status']} ({op11['travelling_verdict']})")
-        print(f"  [OP11] Static status           : {op11['static_status']} ({op11['static_verdict']})")
-        print(f"  [OP11] Travelling gates        : {op11['travelling_gates']}")
-        print(f"  [OP11] Static gates            : {op11['static_gates']}")
-        print(f"  [OP11] Travelling res (s^-2)   : {op11['travelling_max_abs']:.6e}")
-        print(f"  [OP11] Static res (s^-2)       : {op11['static_max_abs']:.6e}")
-        print(f"  [OP11] Cancellation ratio      : {op11['cancellation_ratio_stat_over_trav']:.3e}")
-        assert op11["travelling_gates_ok"], (
-            f"OP_11 travelling-wave verification failed: {op11['travelling_failed_gates']}"
-        )
-
-    print(f"\n[dry-run] All assertions passed. Report written to {dry_run_path}")
-    return 0
+@dataclass(frozen=True)
+class GwoscArgs:
+    repo_root: Path
+    output_dir: Path
+    detectors: list[str]
+    max_gb: float
+    budget_mode: BudgetMode
+    masks_only: bool
+    verbose_census: bool
+    dry_run_synthetic: bool
+    workers: int
+    max_row_groups_per_span: int
+    second_stride: int
+    window_samples: int
+    windows_per_second: int
+    tier2_stride: int
+    bures_stride: int
+    probe_amplitude: float
+    include_op11: bool
+    include_op19: bool
 
 
-def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+def parse_args(argv: Sequence[str] | None = None) -> GwoscArgs:
     p = argparse.ArgumentParser(
         description="Budgeted, two-tier SCRO review of astro-legacy-archive/gwosc-o1-strain."
     )
@@ -1677,7 +1778,28 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p.add_argument("--probe-amplitude", type=float, default=1e-4, help="Target perturbation scale for OP_11/OP_19")
     p.add_argument("--no-op11", dest="include_op11", action="store_false", help="Skip OP_11 evaluations")
     p.add_argument("--no-op19", dest="include_op19", action="store_false", help="Skip OP_19 sector evaluations")
-    args = p.parse_args(argv)
+    ns = p.parse_args(argv)
+
+    args = GwoscArgs(
+        repo_root=Path(ns.repo_root),
+        output_dir=Path(ns.output_dir),
+        detectors=[str(d) for d in ns.detectors],
+        max_gb=float(ns.max_gb),
+        budget_mode="strict" if ns.budget_mode == "strict" else "masks-plus-strain",
+        masks_only=bool(ns.masks_only),
+        verbose_census=bool(ns.verbose_census),
+        dry_run_synthetic=bool(ns.dry_run_synthetic),
+        workers=int(ns.workers),
+        max_row_groups_per_span=int(ns.max_row_groups_per_span),
+        second_stride=int(ns.second_stride),
+        window_samples=int(ns.window_samples),
+        windows_per_second=int(ns.windows_per_second),
+        tier2_stride=int(ns.tier2_stride),
+        bures_stride=int(ns.bures_stride),
+        probe_amplitude=float(ns.probe_amplitude),
+        include_op11=bool(ns.include_op11),
+        include_op19=bool(ns.include_op19),
+    )
 
     if args.window_samples <= PENCIL_TRANSVERSE:
         p.error(f"--window-samples must be > {PENCIL_TRANSVERSE}")
@@ -1701,21 +1823,149 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     return args
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    args = parse_args(argv)
-    SCRO = _import_scro(args.repo_root)
+# ==================================================================================================
+# Synthetic dry run
+# ==================================================================================================
 
-    out_dir: Path = args.output_dir
+def run_synthetic_dry_run(client: ScroClient, args: GwoscArgs) -> int:
+    print("[dry-run] Running SCRO pre-flight controls (incl. OP_11 Test A/B in lt-ms)...", flush=True)
+    preflight = run_preflight_controls(client, args.probe_amplitude)
+    print(
+        f"[dry-run] Pre-flight PASS: OP_05 clean={preflight['op05_clean_residual']:.2e}, "
+        f"defect={preflight['op05_sign_defect_residual']:.2e}"
+    )
+
+    out_dir = args.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    max_bytes_budget: Optional[int] = int(args.max_gb * (1024 ** 3)) if args.max_gb > 0 else None
 
-    with SCRO.SCROHarness(default_scheme="StandardGridSCRO", dx=1.0 / SAMPLE_RATE_HZ, target_dim=9) as harness:
+    rng = np.random.default_rng(2026)
+    n_win = args.window_samples
+    dz_s = C_GEOM / SAMPLE_RATE_HZ
+    dz_ms = dz_s * METRIC_COORD_SCALE
+    engines = create_scro_engines(client, dz_s, dz_ms)
+    scratch = WindowScratch.create(n_win)
+    timings = TimingAccumulator()
+
+    t_arr = np.arange(n_win + 6, dtype=np.float64) / SAMPLE_RATE_HZ
+    h_gw: F64Array = 1e-21 * np.sin(2.0 * math.pi * 150.0 * t_arr)
+
+    rec_gw, tok_a = evaluate_strain_window(
+        client, engines, scratch, h_gw,
+        detector="H1", span_id="SYNTH-H1", gps_sec=1126259462, sample_offset=3,
+        dq_val=DQ_CBC_ALL_MASK, inj_val=INJ_ALL_ABSENT_MASK,
+        probe_amplitude=args.probe_amplitude, run_tier2=True,
+        include_op11=args.include_op11, include_op19=args.include_op19,
+        compare_bures=False, prev_op05_token=None, timings=timings,
+        use_reusable_scratch=True,
+    )
+    rec_gw_fresh, _ = evaluate_strain_window(
+        client, create_scro_engines(client, dz_s, dz_ms), scratch, h_gw,
+        detector="H1", span_id="SYNTH-H1", gps_sec=1126259462, sample_offset=3,
+        dq_val=DQ_CBC_ALL_MASK, inj_val=INJ_ALL_ABSENT_MASK,
+        probe_amplitude=args.probe_amplitude, run_tier2=True,
+        include_op11=args.include_op11, include_op19=args.include_op19,
+        compare_bures=False, prev_op05_token=None,
+        use_reusable_scratch=False,
+    )
+    assert rec_gw["op05_same_scheme_residual_max_abs"] == rec_gw_fresh["op05_same_scheme_residual_max_abs"]
+    assert rec_gw["op05_cross_scheme_residual_max_abs"] == rec_gw_fresh["op05_cross_scheme_residual_max_abs"]
+    assert rec_gw["op09_wave_residual_max_abs"] == rec_gw_fresh["op09_wave_residual_max_abs"]
+    if args.include_op11:
+        assert rec_gw["op11"]["travelling_max_abs"] == rec_gw_fresh["op11"]["travelling_max_abs"]
+        assert rec_gw["op11"]["static_max_abs"] == rec_gw_fresh["op11"]["static_max_abs"]
+
+    h_glitch: F64Array = 1e-18 * rng.standard_normal(n_win + 6)
+    rec_gl, _ = evaluate_strain_window(
+        client, engines, scratch, h_glitch,
+        detector="H1", span_id="SYNTH-H1", gps_sec=1126259463, sample_offset=3,
+        dq_val=DQ_DATA_BIT, inj_val=INJ_ALL_ABSENT_MASK,
+        probe_amplitude=args.probe_amplitude, run_tier2=True,
+        include_op11=args.include_op11, include_op19=args.include_op19,
+        compare_bures=True, prev_op05_token=tok_a, timings=timings,
+        use_reusable_scratch=True,
+    )
+
+    d1_gw = rec_gw["stencil_dispersion"]["fd4_vs_fd6_d1_rel"]
+    d1_gl = rec_gl["stencil_dispersion"]["fd4_vs_fd6_d1_rel"]
+    fft_gw = rec_gw["stencil_dispersion"]["fd6_vs_fft_tapered_d1_rel"]
+    fft_gl = rec_gl["stencil_dispersion"]["fd6_vs_fft_tapered_d1_rel"]
+    print(f"[dry-run] FD4 vs FD6 d1 rel: wave={d1_gw:.3e}, glitch={d1_gl:.3e}")
+    print(f"[dry-run] FD6 vs FFT d1 rel (Hann-tapered): wave={fft_gw:.3e}, glitch={fft_gl:.3e}")
+    print(f"[dry-run] OP_05 same-scheme={rec_gw['op05_same_scheme_residual_max_abs']:.3e}, "
+          f"cross-scheme={rec_gw['op05_cross_scheme_residual_max_abs']:.3e}")
+
+    nan_prop_ok = _probe_nan_propagation(client, engines.fd4, np.zeros(128, dtype=np.float64))
+
+    dry_run_path = out_dir / "scro_o1_dry_run.json"
+    write_json(
+        dry_run_path,
+        {
+            "preflight": preflight,
+            "nan_propagation_observed": nan_prop_ok,
+            "synthetic_gw_window_testC": rec_gw,
+            "synthetic_glitch_window_testC": rec_gl,
+            "timings": timings.summary(),
+            "peak_rss_mb": peak_rss_mb(),
+            "requirements": client.requirements_summary(),
+        },
+    )
+
+    assert d1_gl > 10.0 * d1_gw, f"Expected glitch d1 dispersion {d1_gl} >> wave {d1_gw}"
+    assert rec_gw["underflow_risk_unscaled_float64"] is True
+    assert nan_prop_ok is True
+
+    if args.include_op11:
+        op11 = rec_gw["op11"]
+        print("\n[dry-run] OP_11 Test C (lt-ms coordinate scale) diagnostic")
+        print(f"  [OP11] Travelling status       : {op11['travelling_status']} ({op11['travelling_verdict']})")
+        print(f"  [OP11] Static status           : {op11['static_status']} ({op11['static_verdict']})")
+        print(f"  [OP11] Travelling gates        : {op11['travelling_gates']}")
+        print(f"  [OP11] Static gates            : {op11['static_gates']}")
+        print(f"  [OP11] Travelling res (s^-2)   : {op11['travelling_max_abs']:.6e}")
+        print(f"  [OP11] Static res (s^-2)       : {op11['static_max_abs']:.6e}")
+        ratio = op11["cancellation_ratio_stat_over_trav"]
+        print(f"  [OP11] Cancellation ratio      : {ratio:.3e}" if ratio is not None
+              else "  [OP11] Cancellation ratio      : n/a (travelling residual is 0)")
+        assert op11["travelling_gates_ok"], (
+            f"OP_11 travelling-wave verification failed: {op11['travelling_failed_gates']}"
+        )
+
+    print(f"\n[dry-run] All assertions passed. Report written to {dry_run_path}")
+    return 0
+
+
+# ==================================================================================================
+# Main
+# ==================================================================================================
+
+_SCIENTIFIC_SCOPE_NOTES: list[str] = [
+    "Raw O1 strain is a 1D single-detector scalar time series; 3D/4D SCRO operators "
+    "evaluate an explicit (12, 12, N_win) TT plane-wave embedding with c = 1.",
+    "OP_11 and OP_19 are evaluated in millisecond geometric units (S = 1000 ms/s, "
+    "dx' = 1000/16384 ~ 0.061035 lt-ms) because libscro's OP_11 commutation gate "
+    "uses an unnormalised 1e-10 threshold on float64 mixed partials (~7.15 * eps/dx^2).",
+    "Nonlinear metric operators (OP_11, OP_19) use explicit float64 scaling Lambda so "
+    "Lambda * max|h| = probe_amplitude, avoiding 1.0 + 1e-21 == 1.0 cancellation.",
+    "OP_11 and OP_19 use boundary='one_sided'; fd6_vs_fft_tapered_d1_rel compares "
+    "derivatives of a Hann-tapered signal as a cross-scheme dispersion diagnostic.",
+    "OP_09 measures 1D wave-equation consistency (-dt2_h + d2_z_h), not spin-2 Weyl Psi_4.",
+]
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+
+    out_dir = args.output_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    max_bytes_budget: int | None = int(args.max_gb * (1024 ** 3)) if args.max_gb > 0 else None
+
+    with ScroClient.open(args.repo_root, default_dx=1.0 / SAMPLE_RATE_HZ) as client:
         if args.dry_run_synthetic:
-            return run_synthetic_dry_run(SCRO, harness, args)
+            return run_synthetic_dry_run(client, args)
 
         try:
-            from huggingface_hub import HfFileSystem  # type: ignore[import-not-found]
-            import pyarrow.parquet  # noqa: F401
+            importlib.import_module("huggingface_hub")
+            importlib.import_module("pyarrow.parquet")
         except ImportError as exc:
             print(
                 f"Missing required dependency ({exc}). Install with:\n"
@@ -1724,13 +1974,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             return 2
 
-        stage_timings: Dict[str, float] = {}
+        stage_timings: dict[str, float] = {}
         op_timings = TimingAccumulator()
         t_start = time.perf_counter()
 
         print("[1/5] Pre-flight SCRO self-check & planted-defect controls...", flush=True)
         t = time.perf_counter()
-        preflight = run_preflight_controls(SCRO, harness, args.probe_amplitude)
+        preflight = run_preflight_controls(client, args.probe_amplitude)
         stage_timings["preflight_s"] = round(time.perf_counter() - t, 4)
 
         print(f"[2/5] Discovering corpus spans in {DATASET_REPO}...", flush=True)
@@ -1747,7 +1997,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("[3/5] Running cached 1 Hz DQmask + Injmask census...", flush=True)
         t = time.perf_counter()
         mask_cap = max_bytes_budget if (args.budget_mode == "strict") else None
-        span_mask_summaries, census_report, packed_masks, mask_bytes, mask_truncated = run_full_mask_census(
+        census = run_full_mask_census(
             spans, workers=args.workers, max_mask_bytes=mask_cap, verbose=args.verbose_census
         )
         stage_timings["mask_census_s"] = round(time.perf_counter() - t, 4)
@@ -1755,32 +2005,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         write_json(
             out_dir / "scro_o1_inventory.json",
             {
-                "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "generated_utc": now_utc_iso(),
                 "catalog": catalog_summary,
-                "census": census_report,
-                "spans": [dataclasses.asdict(s) for s in span_mask_summaries],
+                "census": census.report,
+                "spans": [dataclasses.asdict(s) for s in census.summaries],
             },
         )
         print(
-            f"      Census complete ({mask_bytes / (1024**2):.1f} MB estimated payload, "
-            f"truncated={mask_truncated}): coincident clean H1+L1 seconds = "
-            f"{census_report['coincidence']['coincident_clean_seconds']:,}",
+            f"      Census complete ({census.mask_bytes / (1024**2):.1f} MB estimated payload, "
+            f"truncated={census.truncated}): coincident clean H1+L1 seconds = "
+            f"{census.report['coincidence']['coincident_clean_seconds']:,}",
             flush=True,
         )
 
         if args.masks_only:
-            harness.ledger.to_json(str(out_dir / "scro_o1_requirements.json"))
+            client.write_requirements(out_dir / "scro_o1_requirements.json")
             stage_timings["total_wall_s"] = round(time.perf_counter() - t_start, 4)
             write_json(
                 out_dir / "scro_o1_summary.json",
                 {
                     "mode": "masks_only",
                     "preflight": preflight,
-                    "bytes_estimated_payload_total": mask_bytes,
+                    "bytes_estimated_payload_total": census.mask_bytes,
                     "stage_timings_s": stage_timings,
                     "peak_rss_mb": peak_rss_mb(),
                     "inventory_file": str(out_dir / "scro_o1_inventory.json"),
-                    "requirements_coverage": harness.requirements_summary(),
+                    "requirements_coverage": client.requirements_summary(),
                 },
             )
             return 0
@@ -1788,51 +2038,46 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         budget_label = f"{args.max_gb:.2f} GB" if max_bytes_budget is not None else "unlimited"
         print(f"[4/5] Sampling DATA==1 Strain row groups across O1 ({args.budget_mode} budget: {budget_label})...", flush=True)
         t = time.perf_counter()
-        hf_fs = HfFileSystem()  # single-threaded main-loop usage only
+        hf_fs = _make_hf_filesystem()  # single-threaded main-loop usage only
         dz_s = C_GEOM / SAMPLE_RATE_HZ
-        engines = create_scro_engines(harness, dz_s, dz_s * METRIC_COORD_SCALE)
+        engines = create_scro_engines(client, dz_s, dz_s * METRIC_COORD_SCALE)
         scratch = WindowScratch.create(args.window_samples)
+        stream_cfg = StreamConfig(
+            mask_bytes_used=census.mask_bytes if args.budget_mode == "strict" else 0,
+            max_bytes_budget=max_bytes_budget,
+            second_stride=args.second_stride,
+            window_samples=args.window_samples,
+            windows_per_second=args.windows_per_second,
+            max_row_groups_per_span=args.max_row_groups_per_span,
+            tier2_stride=args.tier2_stride,
+            bures_stride=args.bures_stride,
+            probe_amplitude=args.probe_amplitude,
+            include_op11=args.include_op11,
+            include_op19=args.include_op19,
+        )
         checkpoint_path = out_dir / "scro_o1_windows.jsonl"
         with open(checkpoint_path, "w", encoding="utf-8") as ckpt_fh:
             streamed_spans, total_bytes = stream_budgeted_corpus(
-                SCRO,
-                harness,
-                engines,
-                scratch,
-                hf_fs,
-                spans,
-                packed_masks,
-                mask_bytes_used=mask_bytes if args.budget_mode == "strict" else 0,
-                max_bytes_budget=max_bytes_budget,
-                second_stride=args.second_stride,
-                window_samples=args.window_samples,
-                windows_per_second=args.windows_per_second,
-                max_row_groups_per_span=args.max_row_groups_per_span,
-                tier2_stride=args.tier2_stride,
-                bures_stride=args.bures_stride,
-                checkpoint_fh=ckpt_fh,
-                probe_amplitude=args.probe_amplitude,
-                include_op11=args.include_op11,
-                include_op19=args.include_op19,
-                timings=op_timings,
+                client, engines, scratch, hf_fs, spans, census.packed_masks, stream_cfg,
+                checkpoint_fh=ckpt_fh, timings=op_timings,
             )
         stage_timings["strain_streaming_s"] = round(time.perf_counter() - t, 4)
-        total_payload_bytes = total_bytes if args.budget_mode == "strict" else (mask_bytes + total_bytes)
+        total_payload_bytes = total_bytes if args.budget_mode == "strict" else (census.mask_bytes + total_bytes)
 
         print("[5/5] Aggregating stratified corpus summary & RequirementLedger...", flush=True)
         t = time.perf_counter()
         window_summary = aggregate_window_checkpoint(checkpoint_path)
-        harness.ledger.to_json(str(out_dir / "scro_o1_requirements.json"))
+        client.write_requirements(out_dir / "scro_o1_requirements.json")
         stage_timings["aggregation_s"] = round(time.perf_counter() - t, 4)
 
-        n_wins = window_summary.get("total_windows", 0)
+        n_wins = window_summary["total_windows"]
         throughput = round(n_wins / max(stage_timings["strain_streaming_s"], 1e-9), 2)
         stage_timings["total_wall_s"] = round(time.perf_counter() - t_start, 4)
 
         write_json(
             out_dir / "scro_o1_summary.json",
             {
-                "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "generated_utc": now_utc_iso(),
                 "dataset": DATASET_REPO,
                 "budget_mode": args.budget_mode,
                 "max_gb_budget": args.max_gb,
@@ -1841,8 +2086,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     "(not OS/socket-level HTTP transfer bytes)."
                 ),
                 "bytes_estimated_payload_total": total_payload_bytes,
-                "bytes_estimated_payload_masks": mask_bytes,
-                "bytes_estimated_payload_strain": total_payload_bytes - mask_bytes,
+                "bytes_estimated_payload_masks": census.mask_bytes,
+                "bytes_estimated_payload_strain": total_payload_bytes - census.mask_bytes,
                 "performance": {
                     "stage_timings_s": stage_timings,
                     "windows_per_second": throughput,
@@ -1851,22 +2096,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 },
                 "preflight": preflight,
                 "catalog": catalog_summary,
-                "census": census_report,
+                "census": census.report,
                 "streamed_spans": streamed_spans,
                 "window_analysis": window_summary,
-                "requirements_coverage": harness.requirements_summary(),
-                "scientific_scope_notes": [
-                    "Raw O1 strain is a 1D single-detector scalar time series; 3D/4D SCRO operators "
-                    "evaluate an explicit (12, 12, N_win) TT plane-wave embedding with c = 1.",
-                    "OP_11 and OP_19 are evaluated in millisecond geometric units (S = 1000 ms/s, "
-                    "dx' = 1000/16384 ~ 0.061035 lt-ms) because libscro's OP_11 commutation gate "
-                    "uses an unnormalised 1e-10 threshold on float64 mixed partials (~7.15 * eps/dx^2).",
-                    "Nonlinear metric operators (OP_11, OP_19) use explicit float64 scaling Lambda so "
-                    "Lambda * max|h| = probe_amplitude, avoiding 1.0 + 1e-21 == 1.0 cancellation.",
-                    "OP_11 and OP_19 use boundary='one_sided'; fd6_vs_fft_tapered_d1_rel compares "
-                    "derivatives of a Hann-tapered signal as a cross-scheme dispersion diagnostic.",
-                    "OP_09 measures 1D wave-equation consistency (-dt2_h + d2_z_h), not spin-2 Weyl Psi_4.",
-                ],
+                "requirements_coverage": client.requirements_summary(),
+                "scientific_scope_notes": _SCIENTIFIC_SCOPE_NOTES,
             },
         )
         print(
